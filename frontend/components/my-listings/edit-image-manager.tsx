@@ -12,15 +12,22 @@ import {
   Plus,
   Image as ImageIcon,
   AlertCircle,
+  Crop,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { ListingImageCropModal } from "@/components/create-listing/listing-image-crop-modal";
 import toast from "react-hot-toast";
+
+const ALLOWED_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+const MAX_SOURCE_FILE_BYTES = 10 * 1024 * 1024;
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 
 export interface EditableImage {
   id: string;
   type: "existing" | "new";
   url: string;
   file?: File;
+  originalFile?: File;
 }
 
 export interface EditImageManagerProps {
@@ -45,6 +52,15 @@ export function EditImageManager({
   const replaceInputRef = React.useRef<HTMLInputElement | null>(null);
   const [replacingIndex, setReplacingIndex] = React.useState<number | null>(null);
 
+  // Framing modal queue & edit targets
+  const [pendingQueue, setPendingQueue] = React.useState<File[]>([]);
+  const [queueIndex, setQueueIndex] = React.useState(0);
+  const [pendingReplace, setPendingReplace] = React.useState<{
+    index: number;
+    file: File;
+  } | null>(null);
+  const [editingIndex, setEditingIndex] = React.useState<number | null>(null);
+
   // Track blob URLs to revoke on unmount
   const createdBlobUrlsRef = React.useRef<Set<string>>(new Set());
 
@@ -64,43 +80,39 @@ export function EditImageManager({
 
   const handleAddFiles = (newFileList: FileList | File[]) => {
     setLocalError(null);
-    const added: EditableImage[] = [];
+    const validFiles: File[] = [];
 
     for (let i = 0; i < newFileList.length; i++) {
       const file = newFileList[i];
-      if (!file.type.startsWith("image/")) {
-        const msg = "Only image files (JPEG, PNG, WebP) are allowed.";
+      if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
+        const msg = "Only JPEG, PNG, and WebP image files are allowed.";
         setLocalError(msg);
         toast.error(msg);
         continue;
       }
-      if (file.size > 5 * 1024 * 1024) {
-        const msg = `"${file.name}" exceeds the 5MB size limit.`;
+      if (file.size > MAX_SOURCE_FILE_BYTES) {
+        const msg = `"${file.name}" exceeds the 10MB selection limit.`;
         setLocalError(msg);
         toast.error(msg);
         continue;
       }
-
-      const url = URL.createObjectURL(file);
-      createdBlobUrlsRef.current.add(url);
-
-      added.push({
-        id: `new-${Date.now()}-${Math.random().toString(36).substring(2, 9)}-${i}`,
-        type: "new",
-        url,
-        file,
-      });
+      validFiles.push(file);
     }
 
-    const availableSlots = maxImages - images.length;
-    if (added.length > availableSlots) {
+    const availableSlots = Math.max(0, maxImages - images.length);
+    if (validFiles.length > availableSlots) {
       const msg = `You can upload at most ${maxImages} photos. Additional photos were ignored.`;
       setLocalError(msg);
       toast.error(msg);
     }
 
-    const next = [...images, ...added.slice(0, availableSlots)];
-    onImagesChange(next);
+    const queued = validFiles.slice(0, availableSlots);
+    if (queued.length > 0) {
+      setPendingReplace(null);
+      setEditingIndex(null);
+      setPendingQueue(queued);
+      setQueueIndex(0);
+    }
   };
 
   const handleReplaceSelect = (fileList: FileList | null) => {
@@ -110,48 +122,141 @@ export function EditImageManager({
     }
 
     const file = fileList[0];
-    if (!file.type.startsWith("image/")) {
-      const msg = "Only image files (JPEG, PNG, WebP) are allowed.";
+    if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
+      const msg = "Only JPEG, PNG, and WebP image files are allowed.";
       setLocalError(msg);
       toast.error(msg);
       setReplacingIndex(null);
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
-      const msg = `"${file.name}" exceeds the 5MB size limit.`;
+    if (file.size > MAX_SOURCE_FILE_BYTES) {
+      const msg = `"${file.name}" exceeds the 10MB selection limit.`;
       setLocalError(msg);
       toast.error(msg);
       setReplacingIndex(null);
       return;
     }
 
-    const target = images[replacingIndex];
-    if (target) {
-      if (target.type === "existing") {
-        onImageDeleted(target.id);
-      } else if (target.url.startsWith("blob:")) {
-        try {
-          URL.revokeObjectURL(target.url);
-          createdBlobUrlsRef.current.delete(target.url);
-        } catch {
-          // ignore
+    setPendingQueue([]);
+    setEditingIndex(null);
+    setPendingReplace({ index: replacingIndex, file });
+    setReplacingIndex(null);
+  };
+
+  const advanceQueue = () => {
+    if (queueIndex + 1 < pendingQueue.length) {
+      setQueueIndex((prev) => prev + 1);
+    } else {
+      setPendingQueue([]);
+      setQueueIndex(0);
+    }
+  };
+
+  const activeQueueFile =
+    pendingReplace === null && editingIndex === null && queueIndex < pendingQueue.length
+      ? pendingQueue[queueIndex]
+      : null;
+
+  const activeEditItem = editingIndex !== null ? images[editingIndex] : null;
+  const activeEditFile = activeEditItem
+    ? activeEditItem.originalFile || activeEditItem.file || null
+    : null;
+
+  const modalFile = pendingReplace?.file || activeEditFile || activeQueueFile;
+  const modalKey = pendingReplace
+    ? `replace-${pendingReplace.index}-${modalFile?.name}-${modalFile?.lastModified}`
+    : editingIndex !== null
+    ? `edit-${editingIndex}-${modalFile?.name}-${modalFile?.lastModified}`
+    : `queue-${queueIndex}-${modalFile?.name}-${modalFile?.lastModified}`;
+
+  const handleModalConfirm = (framedFile: File) => {
+    if (framedFile.size > MAX_UPLOAD_BYTES) {
+      toast.error("Framed image exceeds the 5MB upload limit.");
+      if (pendingReplace) setPendingReplace(null);
+      else if (editingIndex !== null) setEditingIndex(null);
+      else advanceQueue();
+      return;
+    }
+
+    const newUrl = URL.createObjectURL(framedFile);
+    createdBlobUrlsRef.current.add(newUrl);
+
+    if (pendingReplace) {
+      const target = images[pendingReplace.index];
+      if (target) {
+        if (target.type === "existing") {
+          onImageDeleted(target.id);
+        } else if (target.url.startsWith("blob:")) {
+          try {
+            URL.revokeObjectURL(target.url);
+            createdBlobUrlsRef.current.delete(target.url);
+          } catch {
+            // ignore
+          }
         }
+
+        const updated = [...images];
+        updated[pendingReplace.index] = {
+          id: `new-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
+          type: "new",
+          url: newUrl,
+          file: framedFile,
+          originalFile: pendingReplace.file,
+        };
+        onImagesChange(updated);
       }
+      setPendingReplace(null);
+      return;
+    }
 
-      const newUrl = URL.createObjectURL(file);
-      createdBlobUrlsRef.current.add(newUrl);
+    if (editingIndex !== null) {
+      const target = images[editingIndex];
+      if (target) {
+        if (target.url.startsWith("blob:")) {
+          try {
+            URL.revokeObjectURL(target.url);
+            createdBlobUrlsRef.current.delete(target.url);
+          } catch {
+            // ignore
+          }
+        }
+        const updated = [...images];
+        updated[editingIndex] = {
+          ...target,
+          url: newUrl,
+          file: framedFile,
+          originalFile: target.originalFile || target.file,
+        };
+        onImagesChange(updated);
+        toast.success("Photo framing updated");
+      }
+      setEditingIndex(null);
+      return;
+    }
 
-      const updated = [...images];
-      updated[replacingIndex] = {
+    if (activeQueueFile) {
+      const newItem: EditableImage = {
         id: `new-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
         type: "new",
         url: newUrl,
-        file,
+        file: framedFile,
+        originalFile: activeQueueFile,
       };
-      onImagesChange(updated);
+      onImagesChange([...images, newItem].slice(0, maxImages));
+      advanceQueue();
     }
+  };
 
-    setReplacingIndex(null);
+  const handleModalCancel = () => {
+    if (pendingReplace) {
+      setPendingReplace(null);
+      return;
+    }
+    if (editingIndex !== null) {
+      setEditingIndex(null);
+      return;
+    }
+    advanceQueue();
   };
 
   const handleDelete = (index: number) => {
@@ -231,7 +336,7 @@ export function EditImageManager({
         ref={addInputRef}
         type="file"
         multiple
-        accept="image/*"
+        accept="image/jpeg,image/png,image/webp"
         className="hidden"
         onChange={(e) => {
           if (e.target.files) {
@@ -245,7 +350,7 @@ export function EditImageManager({
       <input
         ref={replaceInputRef}
         type="file"
-        accept="image/*"
+        accept="image/jpeg,image/png,image/webp"
         className="hidden"
         onChange={(e) => {
           handleReplaceSelect(e.target.files);
@@ -267,7 +372,7 @@ export function EditImageManager({
           <div
             key={img.id}
             className={cn(
-              "relative aspect-square rounded-xl overflow-hidden border bg-charcoal-100 group shadow-2xs transition-all",
+              "relative aspect-[4/3] rounded-xl overflow-hidden border bg-white group shadow-2xs transition-all",
               idx === 0
                 ? "border-brand-500 ring-2 ring-brand-500/20"
                 : "border-charcoal-200/80 hover:border-charcoal-300"
@@ -294,8 +399,25 @@ export function EditImageManager({
               </div>
             )}
 
-            {/* Top-Right Action Buttons: Replace & Delete */}
+            {/* Top-Right Action Buttons: Adjust Frame (new), Replace & Delete */}
             <div className="absolute top-2 right-2 flex items-center gap-1 z-10 opacity-90 sm:opacity-0 group-hover:opacity-100 transition-opacity duration-150">
+              {img.type === "new" && (img.originalFile || img.file) && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setPendingQueue([]);
+                    setPendingReplace(null);
+                    setEditingIndex(idx);
+                  }}
+                  className="p-1.5 rounded-lg bg-charcoal-900 hover:bg-brand-600 text-white transition-colors cursor-pointer shadow-sm"
+                  title="Adjust 4:3 frame"
+                  aria-label={`Adjust frame for photo ${idx + 1}`}
+                >
+                  <Crop className="w-3 h-3 stroke-[2.5]" />
+                </button>
+              )}
+
               {/* Replace Button */}
               <button
                 type="button"
@@ -388,7 +510,7 @@ export function EditImageManager({
             onDrop={handleDrop}
             onClick={() => addInputRef.current?.click()}
             className={cn(
-              "aspect-square rounded-xl border-2 border-dashed transition-all flex flex-col items-center justify-center text-center cursor-pointer p-2",
+              "aspect-[4/3] rounded-xl border-2 border-dashed transition-all flex flex-col items-center justify-center text-center cursor-pointer p-2",
               isDragging
                 ? "border-brand-500 bg-brand-50/60 scale-[0.98]"
                 : "border-charcoal-200/90 hover:border-brand-500/70 bg-charcoal-50/50 hover:bg-brand-50/20"
@@ -433,6 +555,18 @@ export function EditImageManager({
             PNG, JPG, or WEBP up to 5MB each (at least 1 required)
           </p>
         </div>
+      )}
+
+      {/* Interactive 4:3 Framing Modal */}
+      {modalFile && (
+        <ListingImageCropModal
+          key={modalKey}
+          file={modalFile}
+          queueIndex={pendingReplace === null && editingIndex === null ? queueIndex : undefined}
+          queueTotal={pendingReplace === null && editingIndex === null ? pendingQueue.length : undefined}
+          onCancel={handleModalCancel}
+          onConfirm={handleModalConfirm}
+        />
       )}
     </div>
   );
