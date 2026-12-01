@@ -44,8 +44,9 @@ export function ImageUploader({
   // Map each framed File -> original uncropped File so re-adjusting keeps full image
   const originalsRef = React.useRef<WeakMap<File, File>>(new WeakMap());
 
-  // Map each File -> StrictMode-safe data URL preview
+  // Map each File -> StrictMode-safe data URL preview (pruned whenever `files` changes)
   const [previewMap, setPreviewMap] = React.useState<Map<File, string>>(() => new Map());
+  const previewMapRef = React.useRef<Map<File, string>>(new Map());
 
   // Framing queue state (for newly selected files) and single-item reframe target
   const [pendingQueue, setPendingQueue] = React.useState<File[]>([]);
@@ -53,23 +54,27 @@ export function ImageUploader({
   const [editTarget, setEditTarget] = React.useState<{ index: number; file: File } | null>(null);
 
   React.useEffect(() => {
-    const missing = files.filter((f) => !previewMap.has(f));
-    if (missing.length === 0) return;
-
     let cancelled = false;
+    const activeSet = new Set(files);
+
     Promise.all(
-      missing.map(async (file) => {
+      files.map(async (file) => {
+        const cached = previewMapRef.current.get(file);
+        if (cached) return [file, cached] as const;
         const url = await readFileAsDataUrl(file);
         return [file, url] as const;
       })
     )
       .then((entries) => {
         if (cancelled) return;
-        setPreviewMap((prev) => {
-          const next = new Map(prev);
-          entries.forEach(([f, url]) => next.set(f, url));
-          return next;
+        const next = new Map<File, string>();
+        entries.forEach(([f, url]) => {
+          if (activeSet.has(f)) {
+            next.set(f, url);
+          }
         });
+        previewMapRef.current = next;
+        setPreviewMap(next);
       })
       .catch(() => {
         // ignore preview read failures
@@ -78,7 +83,7 @@ export function ImageUploader({
     return () => {
       cancelled = true;
     };
-  }, [files, previewMap]);
+  }, [files]);
 
   const handleAddFiles = (newFileList: FileList | File[]) => {
     setErrorMessage(null);

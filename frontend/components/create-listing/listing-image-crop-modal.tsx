@@ -13,6 +13,10 @@ import {
   Loader2,
   Maximize2,
   Minimize2,
+  ArrowUp,
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
 } from "lucide-react";
 
 const DEFAULT_STAGE_WIDTH = 300;
@@ -20,6 +24,13 @@ const DEFAULT_STAGE_HEIGHT = 225; // Exact 4:3 ratio matching ListingCard and Li
 const OUTPUT_WIDTH = 1200;
 const OUTPUT_HEIGHT = 900;
 const MAX_ZOOM = 3;
+const KEYBOARD_NUDGE_PX = 12;
+
+const MIME_TO_EXT: Record<string, string> = {
+  "image/webp": "webp",
+  "image/jpeg": "jpg",
+  "image/png": "png",
+};
 
 export type FrameBackgroundMode = "white" | "blur" | "dark";
 
@@ -81,6 +92,16 @@ export function ListingImageCropModal({
     startOffsetX: number;
     startOffsetY: number;
   } | null>(null);
+  const zoomRef = React.useRef(zoom);
+  const naturalSizeRef = React.useRef(naturalSize);
+
+  React.useEffect(() => {
+    zoomRef.current = zoom;
+  }, [zoom]);
+
+  React.useEffect(() => {
+    naturalSizeRef.current = naturalSize;
+  }, [naturalSize]);
 
   // StrictMode-safe async file reading via FileReader
   React.useEffect(() => {
@@ -109,7 +130,7 @@ export function ListingImageCropModal({
 
   const imageSrc = loadedImage?.file === file ? loadedImage.url : null;
 
-  // Measure responsive 4:3 stage size across mobile/tablet/desktop viewports
+  // Measure responsive 4:3 stage size across mobile/tablet/desktop viewports and reclamp offset
   React.useEffect(() => {
     if (!isClient || !stageRef.current) return;
     const node = stageRef.current;
@@ -118,19 +139,36 @@ export function ListingImageCropModal({
       const rect = node.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
         setStageSize({ width: rect.width, height: rect.height });
+        const nat = naturalSizeRef.current;
+        if (nat) {
+          const cover = Math.max(rect.width / nat.width, rect.height / nat.height);
+          const scale = cover * zoomRef.current;
+          const maxX = Math.abs(nat.width * scale - rect.width) / 2;
+          const maxY = Math.abs(nat.height * scale - rect.height) / 2;
+          setOffset((prev) => ({
+            x: clamp(prev.x, -maxX, maxX),
+            y: clamp(prev.y, -maxY, maxY),
+          }));
+        }
       }
     };
 
-    updateSize();
+    const rafId = requestAnimationFrame(updateSize);
 
     if (typeof ResizeObserver !== "undefined") {
       const observer = new ResizeObserver(() => updateSize());
       observer.observe(node);
-      return () => observer.disconnect();
+      return () => {
+        cancelAnimationFrame(rafId);
+        observer.disconnect();
+      };
     }
 
     window.addEventListener("resize", updateSize);
-    return () => window.removeEventListener("resize", updateSize);
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener("resize", updateSize);
+    };
   }, [isClient, loadError]);
 
   // Move focus into dialog, lock scroll, mark background inert, and restore on close
@@ -349,6 +387,45 @@ export function ListingImageCropModal({
     handleZoomChange(zoom + delta);
   };
 
+  const nudgeOffset = (dx: number, dy: number) => {
+    if (!naturalSize || isExporting) return;
+    setOffset((prev) => clampOffset(prev.x + dx, prev.y + dy, zoom));
+  };
+
+  const handleStageKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!naturalSize || isExporting) return;
+    const step = e.shiftKey ? KEYBOARD_NUDGE_PX * 2 : KEYBOARD_NUDGE_PX;
+
+    switch (e.key) {
+      case "ArrowLeft":
+        e.preventDefault();
+        nudgeOffset(-step, 0);
+        break;
+      case "ArrowRight":
+        e.preventDefault();
+        nudgeOffset(step, 0);
+        break;
+      case "ArrowUp":
+        e.preventDefault();
+        nudgeOffset(0, -step);
+        break;
+      case "ArrowDown":
+        e.preventDefault();
+        nudgeOffset(0, step);
+        break;
+      case "+":
+      case "=":
+        e.preventDefault();
+        handleZoomChange(zoom + 0.12);
+        break;
+      case "-":
+      case "_":
+        e.preventDefault();
+        handleZoomChange(zoom - 0.12);
+        break;
+    }
+  };
+
   const handleFitWholeItem = () => {
     if (!naturalSize) return;
     setZoom(fitZoom);
@@ -426,24 +503,25 @@ export function ListingImageCropModal({
         renderedH * scaleRatioY
       );
 
-      const exportType = file.type === "image/png" ? "image/png" : "image/webp";
-      const ext = exportType === "image/png" ? "png" : "webp";
+      const requestedType = file.type === "image/png" ? "image/png" : "image/webp";
 
-      const blob = await new Promise<Blob | null>((resolve) => {
-        canvas.toBlob(resolve, exportType, 0.9);
+      const initialBlob = await new Promise<Blob | null>((resolve) => {
+        canvas.toBlob(resolve, requestedType, 0.9);
       });
 
+      // If WebP encoding isn't supported and canvas fell back to PNG (or null), retry JPEG
       const finalBlob =
-        blob ||
-        (await new Promise<Blob | null>((resolve) => {
-          canvas.toBlob(resolve, "image/jpeg", 0.9);
-        }));
+        initialBlob && (requestedType === "image/png" || initialBlob.type === requestedType)
+          ? initialBlob
+          : (await new Promise<Blob | null>((resolve) => {
+              canvas.toBlob(resolve, "image/jpeg", 0.9);
+            })) || initialBlob;
 
       if (!finalBlob) {
         throw new Error("Failed to export framed listing photo");
       }
 
-      const finalExt = finalBlob.type === "image/jpeg" ? "jpg" : ext;
+      const finalExt = MIME_TO_EXT[finalBlob.type] ?? "png";
       const baseName = file.name.replace(/\.[^.]+$/, "") || "listing-photo";
       const framedFile = new File([finalBlob], `${baseName}-framed.${finalExt}`, {
         type: finalBlob.type,
@@ -524,13 +602,17 @@ export function ListingImageCropModal({
           ) : (
             <div
               ref={stageRef}
+              tabIndex={0}
+              role="application"
+              aria-label="Image framing canvas. Use arrow keys to move the image and plus or minus keys to zoom."
+              onKeyDown={handleStageKeyDown}
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
               onPointerCancel={handlePointerUp}
               onWheel={handleWheel}
               style={{ touchAction: "none" }}
-              className={`relative w-full max-w-[360px] aspect-[4/3] rounded-2xl overflow-hidden select-none cursor-grab active:cursor-grabbing border border-charcoal-200 shadow-sm ${
+              className={`relative w-full max-w-[360px] aspect-[4/3] rounded-2xl overflow-hidden select-none cursor-grab active:cursor-grabbing border border-charcoal-200 shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
                 bgMode === "dark" ? "bg-charcoal-900" : "bg-white"
               }`}
             >
@@ -709,6 +791,55 @@ export function ListingImageCropModal({
                   {option.label}
                 </button>
               ))}
+            </div>
+          </div>
+
+          {/* Keyboard-accessible directional positioning controls */}
+          <div className="w-full max-w-[360px] flex items-center justify-between gap-2 pt-0.5">
+            <span className="text-[11px] font-medium text-charcoal-500">
+              Position in frame
+            </span>
+            <div className="flex items-center gap-1" role="group" aria-label="Move image in frame">
+              <button
+                type="button"
+                onClick={() => nudgeOffset(-KEYBOARD_NUDGE_PX, 0)}
+                disabled={!naturalSize || isExporting}
+                aria-label="Move image left"
+                title="Move left"
+                className="min-w-[32px] min-h-[32px] sm:min-w-[28px] sm:min-h-[28px] flex items-center justify-center rounded-lg bg-white border border-charcoal-200 text-charcoal-700 hover:bg-charcoal-100 disabled:opacity-40 cursor-pointer transition-colors"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => nudgeOffset(0, -KEYBOARD_NUDGE_PX)}
+                disabled={!naturalSize || isExporting}
+                aria-label="Move image up"
+                title="Move up"
+                className="min-w-[32px] min-h-[32px] sm:min-w-[28px] sm:min-h-[28px] flex items-center justify-center rounded-lg bg-white border border-charcoal-200 text-charcoal-700 hover:bg-charcoal-100 disabled:opacity-40 cursor-pointer transition-colors"
+              >
+                <ArrowUp className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => nudgeOffset(0, KEYBOARD_NUDGE_PX)}
+                disabled={!naturalSize || isExporting}
+                aria-label="Move image down"
+                title="Move down"
+                className="min-w-[32px] min-h-[32px] sm:min-w-[28px] sm:min-h-[28px] flex items-center justify-center rounded-lg bg-white border border-charcoal-200 text-charcoal-700 hover:bg-charcoal-100 disabled:opacity-40 cursor-pointer transition-colors"
+              >
+                <ArrowDown className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => nudgeOffset(KEYBOARD_NUDGE_PX, 0)}
+                disabled={!naturalSize || isExporting}
+                aria-label="Move image right"
+                title="Move right"
+                className="min-w-[32px] min-h-[32px] sm:min-w-[28px] sm:min-h-[28px] flex items-center justify-center rounded-lg bg-white border border-charcoal-200 text-charcoal-700 hover:bg-charcoal-100 disabled:opacity-40 cursor-pointer transition-colors"
+              >
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
             </div>
           </div>
         </div>

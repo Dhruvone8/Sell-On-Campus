@@ -211,18 +211,20 @@ export function MyListingCard({
         title="Delete Listing"
         maxWidth="sm"
       >
-        <div className="flex flex-col gap-4 p-5 sm:p-6 pt-4">
-          <p className="text-xs sm:text-sm text-charcoal-600 leading-relaxed">
-            Are you sure you want to delete <span className="font-semibold text-charcoal-900 break-words">&ldquo;{listing.title}&rdquo;</span>? This will permanently remove the listing, photos, and any conversations associated with it. This action cannot be undone.
-          </p>
+        <div className="flex flex-col flex-1 min-h-0">
+          <div className="flex-1 min-h-0 overflow-y-auto p-5 sm:p-6 pt-4 space-y-4">
+            <p className="text-xs sm:text-sm text-charcoal-600 leading-relaxed">
+              Are you sure you want to delete <span className="font-semibold text-charcoal-900 break-words">&ldquo;{listing.title}&rdquo;</span>? This will permanently remove the listing, photos, and any conversations associated with it. This action cannot be undone.
+            </p>
 
-          {deleteError && (
-            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium">
-              {deleteError}
-            </div>
-          )}
+            {deleteError && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium">
+                {deleteError}
+              </div>
+            )}
+          </div>
 
-          <div className="flex items-center justify-end gap-2.5 pt-2">
+          <div className="shrink-0 flex items-center justify-end gap-2.5 px-5 sm:px-6 pb-5 sm:pb-6 pt-2">
             <button
               type="button"
               disabled={isDeleting}
