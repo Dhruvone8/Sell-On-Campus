@@ -347,9 +347,9 @@ export function ListingInfoCard({ listing, onStatusChange }: ListingInfoCardProp
         title="Delete Listing"
         maxWidth="sm"
       >
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-4 p-5 sm:p-6 pt-4">
           <p className="text-xs sm:text-sm text-charcoal-600 leading-relaxed">
-            Are you sure you want to delete <span className="font-semibold text-charcoal-900">&ldquo;{listing.title}&rdquo;</span>? This will permanently remove the listing, photos, and any conversations associated with it. This action cannot be undone.
+            Are you sure you want to delete <span className="font-semibold text-charcoal-900 break-words">&ldquo;{listing.title}&rdquo;</span>? This will permanently remove the listing, photos, and any conversations associated with it. This action cannot be undone.
           </p>
 
           {deleteError && (
