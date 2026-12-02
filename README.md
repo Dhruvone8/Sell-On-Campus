@@ -20,6 +20,8 @@ Buy and sell textbooks, electronics, cycles, and dorm essentials securely with v
   />
 </a>
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS_v4-38B2AC?style=for-the-badge&logo=tailwind-css&logoColor=white)](https://tailwindcss.com/)
+[![TanStack Query](https://img.shields.io/badge/TanStack_Query_v5-FF4154?style=for-the-badge&logo=react-query&logoColor=white)](https://tanstack.com/query)
+[![Zustand](https://img.shields.io/badge/Zustand_v5-443E38?style=for-the-badge&logo=react&logoColor=white)](https://zustand-demo.pmnd.rs/)
 [![WebSockets](https://img.shields.io/badge/WebSockets-010101?style=for-the-badge&logo=socketdotio&logoColor=white)](https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API)
 [![Web Push](https://img.shields.io/badge/Web_Push_API-FF6C37?style=for-the-badge&logo=pwa&logoColor=white)](https://developer.mozilla.org/en-US/docs/Web/API/Push_API)
 [![Resend](https://img.shields.io/badge/Resend-000000?style=for-the-badge&logo=resend&logoColor=white)](https://resend.com/)
@@ -47,7 +49,6 @@ Buy and sell textbooks, electronics, cycles, and dorm essentials securely with v
   - [1. Backend Setup](#1-backend-setup)
   - [2. Frontend Setup](#2-frontend-setup)
   - [3. Running the Email Worker](#3-running-the-email-worker)
-- [Environment Configuration](#-environment-configuration)
 - [Directory Structure](#-directory-structure)
 - [Security & Architecture Highlights](#-security--architecture-highlights)
 - [License](#-license)
@@ -66,20 +67,21 @@ Designed specifically for university ecosystems, it connects students within ver
 
 ### 🛡️ Verified Student Authentication
 - **College-Only Registration**: Signups require a verified university email address (`@vit.edu.in`).
-- **OTP Verification**: Email verification via 4-digit numeric OTP sent via Resend transactional email API with domain verification (`selloncampus.site`).
+- **OTP Verification**: Email verification via 4-digit numeric OTP (5-minute expiry with automatic cleanup if delivery fails) sent via Resend transactional email API with domain verification (`selloncampus.site`).
 - **Secure Sessions**: Dual-token authentication with short-lived JWT Access Tokens and persistent Refresh Tokens stored in secure `HttpOnly`, `SameSite=Lax` cookies.
 
-### 🛍️ Marketplace & Smart Discovery
-- **Comprehensive Catalog**: Dedicated campus categories—*Books & Notes*, *Electronics & Tech*, *Hostel & Dorm Gear*, *Cycles & Transport*, *Furniture & Decor*, and *Lab Equipment*.
+### 🛍️ Marketplace, Caching & Smart Discovery
+- **Comprehensive Catalog**: Dedicated campus categories—*Books & Notes*, *Electronics & Tech*, *Hostel & Dorm Gear*, *Cycles & Transport*, *Furniture & Decor*, and *Lab Equipment* (accessible via `/listings` and `/browse`).
 - **Multi-Faceted Filtering**: Filter concurrently by category, condition (*Brand New*, *Like New*, *Good*, *Fair*), and price ranges.
 - **Full-Text Keyword Search**: Real-time keyword search indexing titles, descriptions, models, and brands.
 - **Flexible Views & Sorting**: Grid and List layout modes with sorting by newest, price (low-to-high, high-to-low), and recency.
-- **Sub-Millisecond Redis Caching**: Hot listing details, category trees, and search results cached in-memory with automatic cache-aside invalidation.
+- **TanStack Query + Redis Hybrid Caching**: Server responses are cached in-memory by **Redis** on the backend and managed on the client with **TanStack Query v5** (`keepPreviousData` paginated feeds, optimistic listing status mutations, and zero-refetch back/forward navigation), paired with **Zustand v5** for lightweight client UI state.
+- **SEO & Analytics**: Dynamic `sitemap.xml`, `robots.txt`, web app manifest (`manifest.ts`), structured JSON-LD metadata, and a Redis-backed unique visitor counter.
 
-### 📸 Seller Dashboard & Listing Lifecycle
-- **Listing Creation**: Upload item photos directly to Cloudinary with title, description, price, condition, brand, and model details.
-- **Status Lifecycle**: Toggle listings between **Active**, **Reserved**, and **Sold**.
-- **Owner Controls**: Strict authorization checks ensuring only the listing author can modify, mark status, or remove listings.
+### 📸 Seller Dashboard, Image Framing & Moderation
+- **Interactive 4:3 Photo Framing & Avatar Cropping**: Client-side 4:3 crop/framing modal for listing photos and a circular avatar cropper for profile pictures before direct Cloudinary upload.
+- **Status Lifecycle**: Toggle listings between **Active**, **Reserved**, and **Sold** with optimistic UI updates and per-item error rollback.
+- **Owner Controls & Reporting**: Strict ownership authorization on listing edits/deletions alongside user reporting and an admin moderation dashboard (`/admin/reports`).
 
 ### 💬 Real-Time Campus Chat
 - **Instant Messaging**: Low-latency WebSocket connections with typed event envelopes.
@@ -120,7 +122,8 @@ Designed specifically for university ecosystems, it connects students within ver
 graph TD
     subgraph Browser ["Client Application (Next.js 16 + React 19)"]
         UI["UI Components & Pages"]
-        AuthCtx["AuthContext (Cookie Sessions)"]
+        TQ["TanStack Query v5 & Zustand v5"]
+        AuthCtx["AuthContext (Cookie Sessions & Session Gen)"]
         SocketCtx["SocketProvider (Reconnection Lifecycle)"]
         SW["Service Worker (public/sw.js)"]
     end
@@ -151,7 +154,8 @@ graph TD
         EmailWorker["BullMQ Worker (email.worker.ts)"]
     end
 
-    UI --> AuthCtx
+    UI --> TQ
+    TQ --> AuthCtx
     UI --> SocketCtx
     AuthCtx <-->|"HTTP REST (HttpOnly Cookies)"| HTTP
     SocketCtx <-->|"WSS Protocol (Cookie Handshake)"| WSServer
@@ -341,9 +345,12 @@ The transactional outbox pattern guarantees **durable persistence of email deliv
 ### Frontend
 | Technology | Description |
 | :--- | :--- |
-| **Next.js 16** | App Router architecture, Turbopack, and SSR/SSG capabilities |
+| **Next.js 16** | App Router architecture, Turbopack, SEO routes (`sitemap.ts`, `robots.ts`, `manifest.ts`), and SSR/SSG |
 | **React 19** | Latest React features and concurrency hooks |
+| **TanStack Query v5** | Server-state caching, `keepPreviousData` pagination, optimistic mutations, and scoped cache invalidation |
+| **Zustand v5** | Lightweight global UI state for auth session generation, inbox counters, and notifications |
 | **Tailwind CSS v4** | Modern utility-first styling with custom theme tokens |
+| **Framer Motion & Lenis** | UI motion transitions and smooth scrolling |
 | **Lucide React** | Consistent iconography across mobile and desktop views |
 | **Service Worker & Push API** | Root-scoped background worker (`sw.js`) handling native OS push events and window focus |
 | **WebSocket Client** | Reconnection engine with exponential backoff & intentional close tracking |
@@ -456,6 +463,7 @@ Ensure you have the following installed:
    ```env
    NEXT_PUBLIC_API_URL=http://localhost:5000
    NEXT_PUBLIC_WS_URL=ws://localhost:5000
+   NEXT_PUBLIC_SITE_URL=http://localhost:3000
    NEXT_PUBLIC_LOGO_URL=https://res.cloudinary.com/tiuyn5qd/image/upload/v1790440326/logo.jpg
    NEXT_PUBLIC_FAVICON_URL=https://res.cloudinary.com/tiuyn5qd/image/upload/v1790494828/logo-favicon.png
    ```
@@ -513,22 +521,23 @@ npm run build
 
 ```text
 SellOnCampus/
+├── assets/                        # Shared README badges and branding assets
 ├── backend/
 │   ├── prisma/
-│   │   ├── migrations/          # Versioned SQL migrations (includes add_push_subscription)
-│   │   └── schema/              # Modular Prisma schema models (user, pushSubscription, etc.)
+│   │   ├── migrations/            # Versioned SQL migrations
+│   │   └── schema/                # Modular Prisma schema models
 │   ├── src/
-│   │   ├── controllers/         # Express endpoint controllers (auth, listings, chat, push)
+│   │   ├── controllers/           # Express controllers (auth, listings, chat, push, reports, stats, user)
 │   │   ├── lib/
-│   │   │   ├── auth/            # Cookie helpers, token issuance (jose), and OTP crypto
-│   │   │   ├── cache/           # Redis client (node-redis) & cache-aside helper
-│   │   │   ├── queue/           # BullMQ queue definition & dedicated ioredis connection
-│   │   │   ├── validation/      # Email domain verification
-│   │   │   └── prisma.ts        # PrismaClient instance with PostgreSQL adapter
-│   │   ├── middleware/          # Auth guards, rate limiting engine, uploads, and Zod validation
-│   │   ├── routes/              # Express API route modules (includes notification/push routes)
-│   │   ├── services/            # Business logic layer (email, push.service, chat, listings)
-│   │   │   └── email/           # Email service, templates, and CID logo asset
+│   │   │   ├── auth/              # Cookie helpers, token issuance (jose), and OTP crypto
+│   │   │   ├── cache/             # Redis client (node-redis) & cache-aside helper
+│   │   │   ├── queue/             # BullMQ queue definition & dedicated ioredis connection
+│   │   │   ├── validation/        # Email domain verification
+│   │   │   └── prisma.ts          # PrismaClient instance with PostgreSQL adapter
+│   │   ├── middleware/            # Auth guards, rate limiting engine, uploads, and Zod validation
+│   │   ├── routes/                # Express API routes (auth, conversations, listings, notifications, reports, stats, users)
+│   │   ├── services/              # Business logic layer (cloudinary, conversation, email, listing, notification, push, report, stats, user)
+│   │   │   └── email/             # Email service, templates, and CID logo asset
 │   │   ├── types/               # TypeScript global declarations
 │   │   ├── utils/               # Rate limit presets & helper utilities
 │   │   ├── validators/          # Zod validation schemas
@@ -543,28 +552,40 @@ SellOnCampus/
 │
 ├── frontend/
 │   ├── app/
-│   │   ├── (auth)/              # Login, register, forgot/reset password
-│   │   ├── conversations/       # Real-time chat & inbox
-│   │   ├── listings/            # Marketplace search, details, and creation
-│   │   ├── my-listings/         # Seller item management
-│   │   ├── notifications/       # User notifications feed with Push Opt-In banner
-│   │   ├── profile/             # Student account & settings
-│   │   ├── layout.tsx           # Root layout & font injection
-│   │   └── page.tsx             # Marketplace home page
+│   │   ├── admin/reports/         # Admin moderation & reports view
+│   │   ├── browse/                # Browse categories & marketplace discovery
+│   │   ├── conversations/         # Real-time chat & inbox
+│   │   ├── listings/              # Marketplace search, listing detail, edit & creation
+│   │   ├── login/, register/      # Student authentication & OTP verification routes
+│   │   ├── forgot-password/, reset-password/ # Password recovery routes
+│   │   ├── my-listings/           # Seller item management
+│   │   ├── notifications/         # User notifications feed with Push Opt-In banner
+│   │   ├── profile/               # Student account, avatar cropper & settings
+│   │   ├── layout.tsx             # Root layout, QueryProvider & font injection
+│   │   ├── page.tsx               # Marketplace home page
+│   │   ├── manifest.ts, robots.ts, sitemap.ts # PWA manifest & technical SEO routes
+│   │   └── global-error.tsx       # App-level error boundary
 │   ├── components/
-│   │   ├── layout/              # Glass navbar, footer, mobile nav, app shell
-│   │   ├── marketplace/         # Filters, search bar, item cards, drawers
-│   │   ├── notifications/       # Notification items, popover & push opt-in banner
-│   │   ├── ui/                  # Atomic buttons, inputs, avatars, badges, skeletons
+│   │   ├── create-listing/        # Listing form, image uploader & 4:3 framing modal
+│   │   ├── layout/                # Glass navbar, footer, mobile nav, app shell
+│   │   ├── marketplace/           # Filters, search bar, item cards, pagination, drawers
+│   │   ├── notifications/         # Notification items, popover & push opt-in banner
+│   │   ├── profile/               # Profile header, avatar crop modal & account settings
+│   │   ├── providers/             # QueryProvider (TanStack Query + DevTools)
+│   │   ├── ui/                    # Atomic buttons, inputs, avatars, badges, skeletons
 │   │   └── ...
-│   ├── lib/                     # Auth & Socket contexts, push.ts, use-push-notifications hook
+│   ├── lib/
+│   │   ├── queries/               # TanStack Query hooks (listings.queries.ts, user.queries.ts)
+│   │   ├── stores/                # Zustand stores (auth.store.ts, inbox.store.ts, notifications.store.ts)
+│   │   ├── query-client.ts        # Shared QueryClient & fetchApiJson helper
+│   │   ├── query-keys.ts          # Hierarchical cache key factory
+│   │   └── ...                    # Auth & Socket contexts, push.ts, constants, types, utils
 │   ├── public/
-│   │   ├── sw.js                # Root-scoped Service Worker (push & notificationclick)
-│   │   └── images/              # Static assets and stamp graphics
+│   │   ├── sw.js                  # Root-scoped Service Worker (push & notificationclick)
+│   │   └── images/                # Static assets and stamp graphics
 │   ├── package.json
 │   └── next.config.ts
 │
-├── docs/                        # Architecture documentation and roadmap
 └── README.md
 ```
 
@@ -586,6 +607,8 @@ SellOnCampus/
 - **Graceful Multi-Process Shutdown**: Both the API server and the standalone email worker capture `SIGTERM` and `SIGINT` to cleanly close queue listeners, wait for active jobs to finish processing, and disconnect database and Redis connections.
 - **Robust Reconnection Management**: Sockets closed intentionally (e.g. user logout, provider cleanup) are flagged using memory-safe `WeakSet` registries to prevent background reconnection loops.
 - **Pure State Updates**: Real-time event dispatches decouple side-effects from React state updaters, preventing redundant network requests and ensuring strict React 19 compliance.
+- **Session-Isolated Client Cache**: Auth state maintains a monotonic `sessionGeneration` counter in Zustand; logout cancels and clears React Query caches while mutation callbacks and auth refreshers verify the generation hasn't changed before mutating cached data, preventing cross-account cache leaks.
+- **Optimistic Mutations with Scoped Rollback**: Listing status toggles update optimistically across detail and seller views, cancel conflicting in-flight queries, and roll back only the failed listing's status without clobbering concurrent updates on other listings.
 - **VAPID Cryptographic Identification (RFC 8292)**: Push packets are signed via Elliptic Curve Digital Signatures (`prime256v1` / ECDSA) using matching VAPID key pairs. Browser push services directly authenticate the origin, eliminating third-party intermediaries and unauthorized delivery attempts.
 - **Fail-Safe Subscription Pruning**: Subscriptions returning HTTP `410 Gone` or `404 Not Found` are immediately purged from PostgreSQL, preserving database hygiene and preventing dead-endpoint latency.
 
