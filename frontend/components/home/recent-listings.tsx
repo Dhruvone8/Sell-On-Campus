@@ -2,57 +2,12 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { Listing, GetListingsResponse } from "@/lib/types";
 import { ListingCard, ListingCardSkeleton } from "@/components/listings/listing-card";
 import { ArrowRight, PackageOpen, PlusCircle } from "lucide-react";
-import { API_URL } from "@/lib/constants";
+import { useRecentListings } from "@/lib/queries/listings.queries";
 
 export function RecentListings() {
-  const [listings, setListings] = React.useState<Listing[]>([]);
-  const [isLoading, setIsLoading] = React.useState(true);
-  const [error, setError] = React.useState<string | null>(null);
-
-  React.useEffect(() => {
-    let isMounted = true;
-
-    async function fetchRecent() {
-      try {
-        const apiUrl = API_URL;
-        const res = await fetch(`${apiUrl}/api/listings?limit=8&sort=newest`, {
-          // Standard credentials if session exists
-          credentials: "include",
-          headers: {
-            "Accept": "application/json",
-          },
-        });
-
-        if (!res.ok) {
-          throw new Error(`Failed to load listings: ${res.statusText}`);
-        }
-
-        const data: GetListingsResponse = await res.json();
-        if (isMounted) {
-          setListings(data.listings || []);
-        }
-      } catch (err: unknown) {
-        if (isMounted) {
-          // Keep empty or note error without breaking UI
-          const message = err instanceof Error ? err.message : "Failed to load";
-          setError(message);
-        }
-      } finally {
-        if (isMounted) {
-          setIsLoading(false);
-        }
-      }
-    }
-
-    fetchRecent();
-
-    return () => {
-      isMounted = false;
-    };
-  }, []);
+  const { data: listings = [], isPending: isLoading, error, refetch } = useRecentListings(8);
 
   return (
     <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-14 w-full">
@@ -112,7 +67,7 @@ export function RecentListings() {
             {error ? (
               <button
                 type="button"
-                onClick={() => window.location.reload()}
+                onClick={() => refetch()}
                 className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-charcoal-900 hover:bg-charcoal-800 text-white font-bold text-sm shadow-sm transition-all cursor-pointer"
               >
                 <span>Retry Connection</span>

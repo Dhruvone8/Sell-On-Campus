@@ -1,0 +1,300 @@
+"use client";
+
+import {
+  useQuery,
+  useMutation,
+  useQueryClient,
+  keepPreviousData,
+} from "@tanstack/react-query";
+import { API_URL } from "@/lib/constants";
+import { fetchApiJson } from "@/lib/query-client";
+import { queryKeys, ListingsFeedKeyParams } from "@/lib/query-keys";
+import type {
+  Category,
+  GetListingsResponse,
+  Listing,
+  ListingStatus,
+} from "@/lib/types";
+
+export const FALLBACK_CATEGORIES: Category[] = [
+  { id: "095f6600-e992-4e23-8687-6c9b38163e04", name: "Books" },
+  { id: "94340a8f-3f54-476a-a611-b78cf88a0864", name: "Cycles" },
+  { id: "493f7421-52c1-4ee1-b859-56f23452f1bd", name: "Electronics" },
+  { id: "554dc5e9-bcd0-4ff9-860c-e0e845283a96", name: "Furniture" },
+  { id: "0a4677e8-9e92-4ca7-a992-e44d3985464f", name: "Hostel Items" },
+  { id: "b289796a-9f4f-4226-a9bf-418c508c4335", name: "Lab Equipment" },
+  { id: "8e48ab2b-f73b-40a2-a1b9-63c2b23f4b49", name: "Stationery" },
+  { id: "39a4bad6-9b84-4fb7-8166-d03188e9c541", name: "Other" },
+];
+
+export function useCategories() {
+  return useQuery({
+    queryKey: queryKeys.listings.categories(),
+    queryFn: async () => {
+      const data = await fetchApiJson<{ categories?: Category[] }>(
+        `${API_URL}/api/listings/categories`
+      );
+      if (Array.isArray(data.categories) && data.categories.length > 0) {
+        return data.categories;
+      }
+      return FALLBACK_CATEGORIES;
+    },
+    staleTime: 10 * 60 * 1000, // 10 minutes
+    placeholderData: FALLBACK_CATEGORIES,
+  });
+}
+
+export function useRecentListings(limit = 8) {
+  return useQuery({
+    queryKey: queryKeys.listings.recent(limit),
+    queryFn: async () => {
+      const data = await fetchApiJson<GetListingsResponse>(
+        `${API_URL}/api/listings?limit=${limit}&sort=newest`
+      );
+      return data.listings || [];
+    },
+  });
+}
+
+export function useListingsFeed(params: ListingsFeedKeyParams) {
+  const limit = params.limit ?? 12;
+  const page = params.page ?? 1;
+  const sort = params.sort || "newest";
+
+  return useQuery({
+    queryKey: queryKeys.listings.feed({
+      search: params.search,
+      category: params.category,
+      condition: params.condition,
+      minPrice: params.minPrice,
+      maxPrice: params.maxPrice,
+      sort,
+      page,
+      limit,
+    }),
+    queryFn: async () => {
+      const queryParams = new URLSearchParams();
+      queryParams.set("page", String(page));
+      queryParams.set("limit", String(limit));
+      queryParams.set("sort", sort);
+
+      if (params.search) queryParams.set("search", params.search);
+      if (params.category) queryParams.set("category", params.category);
+      if (params.condition) queryParams.set("condition", params.condition);
+      if (params.minPrice && !isNaN(Number(params.minPrice))) {
+        queryParams.set("minPrice", params.minPrice);
+      }
+      if (params.maxPrice && !isNaN(Number(params.maxPrice))) {
+        queryParams.set("maxPrice", params.maxPrice);
+      }
+
+      return fetchApiJson<GetListingsResponse>(
+        `${API_URL}/api/listings?${queryParams.toString()}`
+      );
+    },
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useListingDetail(id: string, initialListing?: Listing | null) {
+  const hasMatchingInitial = Boolean(initialListing && initialListing.id === id);
+
+  return useQuery({
+    queryKey: queryKeys.listings.detail(id),
+    queryFn: async () => {
+      const data = await fetchApiJson<{ listing: Listing }>(
+        `${API_URL}/api/listings/${id}`,
+        { cache: "no-store" }
+      );
+      return data.listing;
+    },
+    enabled: Boolean(id),
+    initialData: hasMatchingInitial ? (initialListing as Listing) : undefined,
+    initialDataUpdatedAt: hasMatchingInitial ? 0 : undefined,
+  });
+}
+
+export function useRelatedListings(categoryName: string | undefined, currentListingId: string) {
+  return useQuery({
+    queryKey: queryKeys.listings.related(categoryName, currentListingId),
+    queryFn: async () => {
+      const queryParams = new URLSearchParams();
+      queryParams.set("limit", "5");
+      queryParams.set("sort", "newest");
+      if (categoryName) {
+        queryParams.set("search", categoryName.split(" ")[0]);
+      }
+
+      const data = await fetchApiJson<GetListingsResponse>(
+        `${API_URL}/api/listings?${queryParams.toString()}`
+      );
+      return (data.listings || [])
+        .filter((item) => item.id !== currentListingId)
+        .slice(0, 4);
+    },
+    enabled: Boolean(currentListingId),
+  });
+}
+
+export function useMyListings(limit = 50, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.listings.mine(limit),
+    queryFn: async () => {
+      const data = await fetchApiJson<{ listings?: Listing[] }>(
+        `${API_URL}/api/listings/me?limit=${limit}`
+      );
+      return Array.isArray(data.listings) ? data.listings : [];
+    },
+    enabled,
+  });
+}
+
+export function useUpdateListingStatusMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({
+      listingId,
+      status,
+    }: {
+      listingId: string;
+      status: ListingStatus;
+    }) => {
+      return fetchApiJson<{ listing?: Listing }>(
+        `${API_URL}/api/listings/${listingId}/status`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ status }),
+        }
+      );
+    },
+    onMutate: async ({ listingId, status }) => {
+      await queryClient.cancelQueries({ queryKey: queryKeys.listings.detail(listingId) });
+      await queryClient.cancelQueries({ queryKey: queryKeys.listings.mineAll() });
+
+      const previousDetail = queryClient.getQueryData<Listing>(
+        queryKeys.listings.detail(listingId)
+      );
+      const previousMineQueries = queryClient.getQueriesData<Listing[]>({
+        queryKey: queryKeys.listings.mineAll(),
+      });
+
+      if (previousDetail) {
+        queryClient.setQueryData<Listing>(queryKeys.listings.detail(listingId), {
+          ...previousDetail,
+          status,
+        });
+      }
+
+      queryClient.setQueriesData<Listing[]>(
+        { queryKey: queryKeys.listings.mineAll() },
+        (old) =>
+          old?.map((item) =>
+            item.id === listingId ? { ...item, status } : item
+          )
+      );
+
+      return { previousDetail, previousMineQueries };
+    },
+    onError: (_err, { listingId }, context) => {
+      if (context?.previousDetail) {
+        queryClient.setQueryData(
+          queryKeys.listings.detail(listingId),
+          context.previousDetail
+        );
+      }
+      if (context?.previousMineQueries) {
+        context.previousMineQueries.forEach(([key, data]) => {
+          queryClient.setQueryData(key, data);
+        });
+      }
+    },
+    onSettled: (_data, _err, { listingId }) => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.listings.detail(listingId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.listings.mineAll() });
+      queryClient.invalidateQueries({ queryKey: queryKeys.listings.feeds() });
+      queryClient.invalidateQueries({ queryKey: ["listings", "recent"] });
+    },
+  });
+}
+
+export function useDeleteListingMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (listingId: string) => {
+      return fetchApiJson<{ message?: string }>(
+        `${API_URL}/api/listings/${listingId}`,
+        { method: "DELETE" }
+      );
+    },
+    onSuccess: (_data, listingId) => {
+      queryClient.setQueriesData<Listing[]>(
+        { queryKey: queryKeys.listings.mineAll() },
+        (old) => old?.filter((item) => item.id !== listingId)
+      );
+      queryClient.removeQueries({ queryKey: queryKeys.listings.detail(listingId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.listings.mineAll() });
+      queryClient.invalidateQueries({ queryKey: queryKeys.listings.feeds() });
+      queryClient.invalidateQueries({ queryKey: ["listings", "recent"] });
+    },
+  });
+}
+
+export function useCreateListingMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (formData: FormData) => {
+      return fetchApiJson<{ message: string; listing?: Listing }>(
+        `${API_URL}/api/listings`,
+        {
+          method: "POST",
+          body: formData,
+        }
+      );
+    },
+    onSuccess: (data) => {
+      if (data.listing) {
+        queryClient.setQueryData(
+          queryKeys.listings.detail(data.listing.id),
+          data.listing
+        );
+      }
+      queryClient.invalidateQueries({ queryKey: queryKeys.listings.mineAll() });
+      queryClient.invalidateQueries({ queryKey: queryKeys.listings.feeds() });
+      queryClient.invalidateQueries({ queryKey: ["listings", "recent"] });
+    },
+  });
+}
+
+export function useUpdateListingMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({
+      listingId,
+      formData,
+    }: {
+      listingId: string;
+      formData: FormData;
+    }) => {
+      return fetchApiJson<{ message: string; listing?: Listing }>(
+        `${API_URL}/api/listings/${listingId}`,
+        {
+          method: "PATCH",
+          body: formData,
+        }
+      );
+    },
+    onSuccess: (data, { listingId }) => {
+      if (data.listing) {
+        queryClient.setQueryData(queryKeys.listings.detail(listingId), data.listing);
+      }
+      queryClient.invalidateQueries({ queryKey: queryKeys.listings.detail(listingId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.listings.mineAll() });
+      queryClient.invalidateQueries({ queryKey: queryKeys.listings.feeds() });
+      queryClient.invalidateQueries({ queryKey: ["listings", "recent"] });
+    },
+  });
+}

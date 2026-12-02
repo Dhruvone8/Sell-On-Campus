@@ -2,10 +2,9 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { Listing, GetListingsResponse } from "@/lib/types";
 import { ListingCard } from "@/components/listings/listing-card";
 import { ArrowRight } from "lucide-react";
-import { API_URL } from "@/lib/constants";
+import { useRelatedListings } from "@/lib/queries/listings.queries";
 
 export interface RelatedListingsProps {
   categoryName?: string;
@@ -16,54 +15,10 @@ export function RelatedListings({
   categoryName,
   currentListingId,
 }: RelatedListingsProps) {
-  const [relatedItems, setRelatedItems] = React.useState<Listing[]>([]);
-  const [isLoading, setIsLoading] = React.useState(true);
-
-  React.useEffect(() => {
-    let isMounted = true;
-
-    async function fetchRelated() {
-      try {
-        const apiUrl = API_URL;
-        const queryParams = new URLSearchParams();
-        queryParams.set("limit", "5");
-        queryParams.set("sort", "newest");
-        if (categoryName) {
-          queryParams.set("search", categoryName.split(" ")[0]);
-        }
-
-        const res = await fetch(`${apiUrl}/api/listings?${queryParams.toString()}`, {
-          credentials: "include",
-          headers: {
-            Accept: "application/json",
-          },
-        });
-
-        if (!res.ok) return;
-
-        const data: GetListingsResponse = await res.json();
-        if (isMounted && data.listings) {
-          // Filter out current listing and take top 4
-          const filtered = data.listings
-            .filter((item) => item.id !== currentListingId)
-            .slice(0, 4);
-          setRelatedItems(filtered);
-        }
-      } catch {
-        // Fallback silently if related query fails
-      } finally {
-        if (isMounted) {
-          setIsLoading(false);
-        }
-      }
-    }
-
-    fetchRelated();
-
-    return () => {
-      isMounted = false;
-    };
-  }, [categoryName, currentListingId]);
+  const { data: relatedItems = [], isPending: isLoading } = useRelatedListings(
+    categoryName,
+    currentListingId
+  );
 
   if (isLoading || relatedItems.length === 0) {
     return null;

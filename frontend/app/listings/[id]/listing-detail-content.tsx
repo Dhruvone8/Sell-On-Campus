@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { Listing, ListingStatus } from "@/lib/types";
+import { Listing } from "@/lib/types";
 import { useAuth } from "@/lib/auth-context";
 import {
   ListingBreadcrumbs,
@@ -15,7 +15,7 @@ import {
 } from "@/components/listing-detail";
 import { ArrowLeft, PackageX } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
-import { API_URL } from "@/lib/constants";
+import { useListingDetail } from "@/lib/queries/listings.queries";
 
 export interface ListingDetailContentProps {
   id: string;
@@ -24,85 +24,24 @@ export interface ListingDetailContentProps {
 
 export function ListingDetailContent({ id, initialListing }: ListingDetailContentProps) {
   const { user } = useAuth();
-  const hasMatchingInitial = Boolean(initialListing && initialListing.id === id);
-  const [listing, setListing] = React.useState<Listing | null>(initialListing || null);
-  const [isLoading, setIsLoading] = React.useState(!hasMatchingInitial);
-  const [error, setError] = React.useState<string | null>(null);
   const [hasOwnerChangedStatus, setHasOwnerChangedStatus] = React.useState(false);
-  const initialDataConsumedRef = React.useRef(hasMatchingInitial);
+
+  const {
+    data: listing,
+    isPending,
+    error: queryError,
+  } = useListingDetail(id, initialListing);
+
+  const isLoading = isPending && !listing;
+  const error = !listing && queryError ? queryError.message : null;
 
   const isOwner = Boolean(
     user && listing && (user.id === listing.sellerId || user.id === listing.seller?.id)
   );
 
-  const handleStatusChange = (newStatus: ListingStatus) => {
+  const handleStatusChange = () => {
     setHasOwnerChangedStatus(true);
-    setListing((prev) => (prev && prev.id === id ? { ...prev, status: newStatus } : prev));
   };
-
-  React.useEffect(() => {
-    let isMounted = true;
-
-    async function fetchListing(isBackgroundRefresh = false) {
-      await Promise.resolve();
-      if (!isMounted) return;
-
-      // Only show full-page blocking skeleton if we do not already have data to display
-      if (!isBackgroundRefresh) {
-        setIsLoading(true);
-      }
-      setError(null);
-
-      try {
-        const apiUrl = API_URL;
-        const res = await fetch(`${apiUrl}/api/listings/${id}`, {
-          cache: "no-store",
-          credentials: "include",
-          headers: {
-            Accept: "application/json",
-          },
-        });
-
-        if (!res.ok) {
-          if (res.status === 404) {
-            throw new Error("Listing not found or has been removed.");
-          }
-          throw new Error(`Failed to load listing (${res.status})`);
-        }
-
-        const data = await res.json();
-        if (isMounted) {
-          setListing(data.listing);
-        }
-      } catch (err: unknown) {
-        if (isMounted) {
-          // If a background refresh fails but we already have prefetched data, keep displaying it
-          if (!isBackgroundRefresh) {
-            const msg = err instanceof Error ? err.message : "Error loading listing";
-            setError(msg);
-          }
-        }
-      } finally {
-        if (isMounted) {
-          setIsLoading(false);
-        }
-      }
-    }
-
-    if (id) {
-      if (initialDataConsumedRef.current) {
-        // Initial render already rendered prefetched content; consume flag and refresh in background
-        initialDataConsumedRef.current = false;
-        fetchListing(true);
-      } else {
-        fetchListing(false);
-      }
-    }
-
-    return () => {
-      isMounted = false;
-    };
-  }, [id]);
 
   if (isLoading) {
     return (

@@ -12,6 +12,7 @@ import { Modal } from "@/components/ui/modal";
 import { ReportListingModal } from "./report-listing-modal";
 import { ShareListingModal } from "./share-listing-modal";
 import { StatusChanger } from "@/components/my-listings/status-changer";
+import { useDeleteListingMutation } from "@/lib/queries/listings.queries";
 import toast from "react-hot-toast";
 import { ListingStatus } from "@/lib/types";
 
@@ -37,6 +38,7 @@ export function ListingInfoCard({ listing, onStatusChange }: ListingInfoCardProp
   const [deleteError, setDeleteError] = React.useState<string | null>(null);
   const [isReportModalOpen, setIsReportModalOpen] = React.useState(false);
   const [isShareModalOpen, setIsShareModalOpen] = React.useState(false);
+  const deleteListingMutation = useDeleteListingMutation();
 
   const handleShare = async () => {
     const shareUrl = getListingShareUrl(listing.id);
@@ -120,16 +122,7 @@ export function ListingInfoCard({ listing, onStatusChange }: ListingInfoCardProp
     try {
       setIsDeleting(true);
       setDeleteError(null);
-      const apiUrl = API_URL;
-      const res = await fetch(`${apiUrl}/api/listings/${listing.id}`, {
-        method: "DELETE",
-        credentials: "include",
-      });
-
-      if (!res.ok) {
-        const errorData = await res.json().catch(() => ({}));
-        throw new Error(errorData.message || "Failed to delete listing");
-      }
+      await deleteListingMutation.mutateAsync(listing.id);
 
       toast.success("Listing deleted successfully");
       router.push("/my-listings");

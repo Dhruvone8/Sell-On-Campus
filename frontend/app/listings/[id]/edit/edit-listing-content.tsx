@@ -3,95 +3,30 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Listing } from "@/lib/types";
 import { useAuth } from "@/lib/auth-context";
 import { EditListingForm } from "@/components/my-listings/edit-listing-form";
 import { Loader2, ArrowLeft, AlertCircle, LogIn, ShieldAlert } from "lucide-react";
-import { API_URL } from "@/lib/constants";
+import { useListingDetail } from "@/lib/queries/listings.queries";
 
 export function EditListingContent({ id }: { id: string }) {
   const router = useRouter();
-  const { isAuthenticated, isLoading: isAuthLoading } = useAuth();
+  const { user, isAuthenticated, isLoading: isAuthLoading } = useAuth();
 
-  const [listing, setListing] = React.useState<Listing | null>(null);
-  const [isLoadingListing, setIsLoadingListing] = React.useState(true);
-  const [error, setError] = React.useState<string | null>(null);
-  const [isNotOwner, setIsNotOwner] = React.useState(false);
+  const {
+    data: listing,
+    isPending: isQueryPending,
+    error: queryError,
+  } = useListingDetail(id);
 
-  // Fetch listing data
-  React.useEffect(() => {
-    let isMounted = true;
-
-    async function loadData() {
-      await Promise.resolve();
-      if (!isMounted) return;
-
-      try {
-        setIsLoadingListing(true);
-        setError(null);
-        setIsNotOwner(false);
-
-        const apiUrl = API_URL;
-
-        // 1. Fetch listing details
-        const res = await fetch(`${apiUrl}/api/listings/${id}`, {
-          method: "GET",
-          credentials: "include",
-        });
-
-        if (!isMounted) return;
-
-        if (!res.ok) {
-          if (res.status === 404) {
-            throw new Error("Listing not found. It may have been deleted.");
-          }
-          throw new Error("Failed to load listing details.");
-        }
-
-        const data = await res.json();
-        const foundListing: Listing = data.listing;
-        if (!isMounted) return;
-        setListing(foundListing);
-
-        // 2. Check ownership against user's listings
-        if (isAuthenticated) {
-          try {
-            const myListingsRes = await fetch(`${apiUrl}/api/listings/me?limit=100`, {
-              method: "GET",
-              credentials: "include",
-            });
-            if (myListingsRes.ok && isMounted) {
-              const myData = await myListingsRes.json();
-              const myListingIds = Array.isArray(myData.listings)
-                ? myData.listings.map((l: Listing) => l.id)
-                : [];
-              if (!myListingIds.includes(foundListing.id)) {
-                setIsNotOwner(true);
-              }
-            }
-          } catch {
-            // Non-critical check failure; backend PATCH handles strict authorization
-          }
-        }
-      } catch (err: unknown) {
-        if (!isMounted) return;
-        const errMsg = err instanceof Error ? err.message : "Error loading listing";
-        setError(errMsg);
-      } finally {
-        if (isMounted) {
-          setIsLoadingListing(false);
-        }
-      }
-    }
-
-    if (!isAuthLoading) {
-      loadData();
-    }
-
-    return () => {
-      isMounted = false;
-    };
-  }, [id, isAuthLoading, isAuthenticated]);
+  const isLoadingListing = isQueryPending && !listing;
+  const error = !listing && queryError ? queryError.message : null;
+  const isNotOwner = Boolean(
+    isAuthenticated &&
+      user &&
+      listing &&
+      listing.sellerId !== user.id &&
+      listing.seller?.id !== user.id
+  );
 
   // Loading state
   if (isAuthLoading || isLoadingListing) {

@@ -3,7 +3,6 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Listing, ListingStatus, UserProfile } from "@/lib/types";
 import { useAuth } from "@/lib/auth-context";
 import { ProfileHeader } from "@/components/profile/profile-header";
 import { AccountSettings } from "@/components/profile/account-settings";
@@ -18,7 +17,8 @@ import {
   Tag,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { API_URL } from "@/lib/constants";
+import { useMyProfile } from "@/lib/queries/user.queries";
+import { useMyListings } from "@/lib/queries/listings.queries";
 
 type ProfileTab = "LISTINGS" | "SETTINGS";
 type ListingFilter = "ALL" | "ACTIVE" | "RESERVED" | "SOLD";
@@ -27,88 +27,27 @@ export default function ProfilePage() {
   const router = useRouter();
   const { isAuthenticated, isLoading: isAuthLoading } = useAuth();
 
-  const [user, setUser] = React.useState<UserProfile | null>(null);
-  const [listings, setListings] = React.useState<Listing[]>([]);
-  const [isLoadingData, setIsLoadingData] = React.useState(true);
-  const [error, setError] = React.useState<string | null>(null);
+  const shouldFetch = !isAuthLoading && isAuthenticated;
+  const {
+    data: user = null,
+    isPending: isUserPending,
+    error: userError,
+  } = useMyProfile(shouldFetch);
+  const {
+    data: listings = [],
+    isPending: isListingsPending,
+  } = useMyListings(50, shouldFetch);
+
+  const isLoadingData = isAuthenticated && (isUserPending || isListingsPending) && !user;
+  const error = userError ? userError.message : null;
 
   const [activeTab, setActiveTab] = React.useState<ProfileTab>("LISTINGS");
   const [listingFilter, setListingFilter] = React.useState<ListingFilter>("ALL");
   const [recentlyChangedId, setRecentlyChangedId] = React.useState<string | null>(null);
 
-  // Fetch real user profile and user listings
-  const loadProfileData = React.useCallback(async () => {
-    try {
-      setError(null);
-      const apiUrl = API_URL;
-
-      // 1. Fetch user profile
-      const userRes = await fetch(`${apiUrl}/api/users/me`, {
-        method: "GET",
-        credentials: "include",
-      });
-
-      if (!userRes.ok) {
-        if (userRes.status === 401) {
-          setError("You must be logged in to access your profile.");
-          return;
-        }
-        throw new Error("Failed to load user profile");
-      }
-
-      const userData = await userRes.json();
-      setUser(userData.user);
-
-      // 2. Fetch user's listings
-      const listingsRes = await fetch(`${apiUrl}/api/listings/me?limit=50`, {
-        method: "GET",
-        credentials: "include",
-      });
-
-      if (listingsRes.ok) {
-        const listingsData = await listingsRes.json();
-        setListings(Array.isArray(listingsData.listings) ? listingsData.listings : []);
-      }
-    } catch (err: unknown) {
-      const errMsg = err instanceof Error ? err.message : "Error loading profile";
-      setError(errMsg);
-    } finally {
-      setIsLoadingData(false);
-    }
-  }, []);
-
-  React.useEffect(() => {
-    let isMounted = true;
-
-    async function init() {
-      await Promise.resolve();
-      if (!isMounted) return;
-
-      if (!isAuthLoading) {
-        if (isAuthenticated) {
-          setIsLoadingData(true);
-          await loadProfileData();
-        } else {
-          setIsLoadingData(false);
-        }
-      }
-    }
-
-    init();
-
-    return () => {
-      isMounted = false;
-    };
-  }, [isAuthLoading, isAuthenticated, loadProfileData]);
-
-  // Handle live status toggle for listings
-  const handleStatusChange = (listingId: string, newStatus: ListingStatus) => {
+  // Highlight stamp animation when owner changes status
+  const handleStatusChange = (listingId: string) => {
     setRecentlyChangedId(listingId);
-    setListings((prev) =>
-      prev.map((item) =>
-        item.id === listingId ? { ...item, status: newStatus } : item
-      )
-    );
   };
 
   // Filtered listings
@@ -321,10 +260,7 @@ export default function ProfilePage() {
 
           {/* Tab 2: Account & Security */}
           {activeTab === "SETTINGS" && user && (
-            <AccountSettings
-              user={user}
-              onProfileUpdated={(updated) => setUser(updated)}
-            />
+            <AccountSettings user={user} />
           )}
         </div>
       </div>

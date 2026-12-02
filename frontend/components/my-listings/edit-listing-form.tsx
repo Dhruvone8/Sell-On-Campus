@@ -9,7 +9,7 @@ import { EditImageManager, EditableImage } from "./edit-image-manager";
 import { Loader2, ArrowLeft, Check, AlertCircle, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
-import { API_URL } from "@/lib/constants";
+import { useUpdateListingMutation } from "@/lib/queries/listings.queries";
 import toast from "react-hot-toast";
 
 export interface EditListingFormProps {
@@ -18,6 +18,7 @@ export interface EditListingFormProps {
 
 export function EditListingForm({ listing }: EditListingFormProps) {
   const router = useRouter();
+  const updateListingMutation = useUpdateListingMutation();
 
   // Images state
   const [images, setImages] = React.useState<EditableImage[]>(() =>
@@ -126,7 +127,6 @@ export function EditListingForm({ listing }: EditListingFormProps) {
 
     try {
       setIsSubmitting(true);
-      const apiUrl = API_URL;
 
       const formData = new FormData();
       formData.append("title", title.trim());
@@ -158,17 +158,10 @@ export function EditListingForm({ listing }: EditListingFormProps) {
       });
       formData.append("imageOrder", JSON.stringify(imageOrder));
 
-      const res = await fetch(`${apiUrl}/api/listings/${listing.id}`, {
-        method: "PATCH",
-        credentials: "include",
-        body: formData,
+      await updateListingMutation.mutateAsync({
+        listingId: listing.id,
+        formData,
       });
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        throw new Error(data.message || "Failed to update listing");
-      }
 
       setIsSuccess(true);
       setSuccessMessage("Listing updated successfully! Redirecting...");

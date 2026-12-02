@@ -2,8 +2,10 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
 import type { UserProfile } from "./types";
 import { API_URL } from "./constants";
+import { queryKeys } from "./query-keys";
 import { useAuthStore } from "./stores/auth.store";
 import { useInboxStore } from "./stores/inbox.store";
 import { deleteSubscriptionFromServer } from "./push";
@@ -30,6 +32,7 @@ const AuthContext = React.createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
+  const queryClient = useQueryClient();
 
   // ── Zustand store setters ──────────────────────────────────────────────
   const setAuthUser = useAuthStore((s) => s.setUser);
@@ -163,10 +166,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(authedUser);
       setUnreadMessagesCount(unreadMessages);
       setUnreadNotificationsCount(unreadNotifications);
+      if (authed && authedUser) {
+        queryClient.setQueryData(queryKeys.users.me(), authedUser);
+      } else {
+        queryClient.removeQueries({ queryKey: queryKeys.users.all });
+        queryClient.removeQueries({ queryKey: queryKeys.listings.mineAll() });
+      }
     } finally {
       setIsLoading(false);
     }
-  }, [verifyAndRefreshAuth, setUnreadMessagesCount, setUnreadNotificationsCount]);
+  }, [verifyAndRefreshAuth, setUnreadMessagesCount, setUnreadNotificationsCount, queryClient]);
 
   const logout = React.useCallback(async () => {
     // 1. Immediately bump session generation and notify other tabs so in-flight
@@ -226,10 +235,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUnreadNotificationsCount(0);
       resetAuth();
       resetInbox();
+      queryClient.clear();
       router.push("/login");
       router.refresh();
     }
-  }, [router, setUnreadMessagesCount, setUnreadNotificationsCount, resetAuth, resetInbox, bumpSessionGeneration]);
+  }, [router, setUnreadMessagesCount, setUnreadNotificationsCount, resetAuth, resetInbox, bumpSessionGeneration, queryClient]);
 
   React.useEffect(() => {
     let isMounted = true;
@@ -241,6 +251,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(authedUser);
       setUnreadMessagesCount(unreadMessages);
       setUnreadNotificationsCount(unreadNotifications);
+      if (authed && authedUser) {
+        queryClient.setQueryData(queryKeys.users.me(), authedUser);
+      }
       setIsLoading(false);
     }
 

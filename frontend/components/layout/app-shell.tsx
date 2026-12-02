@@ -9,6 +9,7 @@ import { Footer } from "./footer";
 import { SmoothScrollProvider } from "./smooth-scroll-provider";
 import { AuthProvider } from "@/lib/auth-context";
 import { SocketProvider } from "@/lib/socket-context";
+import { QueryProvider } from "@/components/providers/query-provider";
 import { PushOnboardingModal } from "@/components/notifications/push-onboarding-modal";
 
 import { cn } from "@/lib/utils";
@@ -26,8 +27,9 @@ export function AppShell({ children }: AppShellProps) {
   const hideFooter = isMessageView || isAuthScreen;
 
   return (
-    <AuthProvider>
-      <SocketProvider>
+    <QueryProvider>
+      <AuthProvider>
+        <SocketProvider>
         <SmoothScrollProvider>
           <div className="min-h-screen flex flex-col bg-canvas text-charcoal-900">
             <Toaster
@@ -73,5 +75,6 @@ export function AppShell({ children }: AppShellProps) {
         </SmoothScrollProvider>
       </SocketProvider>
     </AuthProvider>
+    </QueryProvider>
   );
 }
