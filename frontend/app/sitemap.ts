@@ -1,11 +1,41 @@
 import type { MetadataRoute } from "next";
 import { API_URL } from "@/lib/constants";
 
+export const revalidate = 3600;
+
+const PAGE_SIZE = 50; // Matches backend listingQuerySchema limit max(50)
+const MAX_PAGES = 40; // Up to 2,000 active/reserved listings
+
 interface ListingSummary {
   id: string;
   updatedAt?: string;
   createdAt?: string;
   status?: string;
+}
+
+interface SitemapListingsResponse {
+  listings?: ListingSummary[];
+  pagination?: {
+    totalPages?: number;
+  };
+}
+
+async function fetchListingsPage(page: number): Promise<SitemapListingsResponse> {
+  const res = await fetch(
+    `${API_URL}/api/listings?limit=${PAGE_SIZE}&page=${page}&sort=newest`,
+    {
+      next: { revalidate: 3600 },
+      headers: {
+        Accept: "application/json",
+      },
+    }
+  );
+
+  if (!res.ok) {
+    throw new Error(`Sitemap listings fetch failed (page=${page}): HTTP ${res.status}`);
+  }
+
+  return (await res.json()) as SitemapListingsResponse;
 }
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
@@ -15,49 +45,51 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     "https://selloncampus.site"
   ).replace(/\/+$/, "");
 
-  // Canonical indexable static pages
+  const allListings: ListingSummary[] = [];
+  try {
+    let page = 1;
+    let totalPages = 1;
+
+    do {
+      const data = await fetchListingsPage(page);
+      if (Array.isArray(data.listings)) {
+        allListings.push(...data.listings);
+      }
+      totalPages = data.pagination?.totalPages ?? 1;
+      page += 1;
+    } while (page <= totalPages && page <= MAX_PAGES);
+  } catch (error) {
+    console.error("[sitemap] Failed to fetch listings:", error);
+  }
+
+  const activeListings = allListings.filter(
+    (item) => !item.status || item.status === "ACTIVE" || item.status === "RESERVED"
+  );
+
+  const dynamicListingRoutes: MetadataRoute.Sitemap = activeListings.map((item) => {
+    const timestamp = item.updatedAt || item.createdAt;
+    return {
+      url: `${siteUrl}/listings/${item.id}`,
+      ...(timestamp ? { lastModified: new Date(timestamp) } : {}),
+    };
+  });
+
+  const latestTimestamp = allListings
+    .map((item) => item.updatedAt || item.createdAt)
+    .filter((value): value is string => Boolean(value))
+    .sort()
+    .at(-1);
+
   const staticRoutes: MetadataRoute.Sitemap = [
     {
-      url: `${siteUrl}`,
-      lastModified: new Date(),
-      changeFrequency: "daily",
-      priority: 1.0,
+      url: siteUrl,
+      ...(latestTimestamp ? { lastModified: new Date(latestTimestamp) } : {}),
     },
     {
       url: `${siteUrl}/listings`,
-      lastModified: new Date(),
-      changeFrequency: "hourly",
-      priority: 0.9,
+      ...(latestTimestamp ? { lastModified: new Date(latestTimestamp) } : {}),
     },
   ];
-
-  // Fetch recent active listings from backend API
-  let dynamicListingRoutes: MetadataRoute.Sitemap = [];
-  try {
-    const res = await fetch(`${API_URL}/api/listings?limit=100&sort=newest`, {
-      next: { revalidate: 3600 },
-      headers: {
-        Accept: "application/json",
-      },
-    });
-
-    if (res.ok) {
-      const data = await res.json();
-      const listings: ListingSummary[] = data?.listings || [];
-
-      dynamicListingRoutes = listings
-        .filter((item) => !item.status || item.status === "ACTIVE" || item.status === "RESERVED")
-        .map((item) => ({
-          url: `${siteUrl}/listings/${item.id}`,
-          lastModified: item.updatedAt ? new Date(item.updatedAt) : new Date(),
-          changeFrequency: "weekly",
-          priority: 0.8,
-        }));
-    }
-  } catch {
-    // Graceful fallback if backend is offline during build
-    dynamicListingRoutes = [];
-  }
 
   return [...staticRoutes, ...dynamicListingRoutes];
 }

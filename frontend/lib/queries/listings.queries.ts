@@ -45,7 +45,7 @@ export function useCategories() {
   });
 }
 
-export function useRecentListings(limit = 8) {
+export function useRecentListings(limit = 8, initialData?: Listing[]) {
   return useQuery({
     queryKey: queryKeys.listings.recent(limit),
     queryFn: async () => {
@@ -54,25 +54,46 @@ export function useRecentListings(limit = 8) {
       );
       return data.listings || [];
     },
+    initialData,
   });
 }
 
-export function useListingsFeed(params: ListingsFeedKeyParams) {
+function isSameFeedParams(a: ListingsFeedKeyParams, b: ListingsFeedKeyParams): boolean {
+  return (
+    (a.search || undefined) === (b.search || undefined) &&
+    (a.category || undefined) === (b.category || undefined) &&
+    (a.condition || undefined) === (b.condition || undefined) &&
+    (a.minPrice || undefined) === (b.minPrice || undefined) &&
+    (a.maxPrice || undefined) === (b.maxPrice || undefined) &&
+    (a.sort || "newest") === (b.sort || "newest") &&
+    (a.page ?? 1) === (b.page ?? 1) &&
+    (a.limit ?? 12) === (b.limit ?? 12)
+  );
+}
+
+export function useListingsFeed(
+  params: ListingsFeedKeyParams,
+  initialFeed?: { params: ListingsFeedKeyParams; data: GetListingsResponse }
+) {
   const limit = params.limit ?? 12;
   const page = params.page ?? 1;
   const sort = params.sort || "newest";
+  const normalizedParams: ListingsFeedKeyParams = {
+    search: params.search,
+    category: params.category,
+    condition: params.condition,
+    minPrice: params.minPrice,
+    maxPrice: params.maxPrice,
+    sort,
+    page,
+    limit,
+  };
+  const matchesInitial = Boolean(
+    initialFeed && isSameFeedParams(normalizedParams, initialFeed.params)
+  );
 
   return useQuery({
-    queryKey: queryKeys.listings.feed({
-      search: params.search,
-      category: params.category,
-      condition: params.condition,
-      minPrice: params.minPrice,
-      maxPrice: params.maxPrice,
-      sort,
-      page,
-      limit,
-    }),
+    queryKey: queryKeys.listings.feed(normalizedParams),
     queryFn: async () => {
       const queryParams = new URLSearchParams();
       queryParams.set("page", String(page));
@@ -93,6 +114,7 @@ export function useListingsFeed(params: ListingsFeedKeyParams) {
         `${API_URL}/api/listings?${queryParams.toString()}`
       );
     },
+    initialData: matchesInitial ? initialFeed?.data : undefined,
     placeholderData: keepPreviousData,
   });
 }

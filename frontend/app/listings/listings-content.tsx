@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ListingPagination } from "@/lib/types";
+import { GetListingsResponse, ListingPagination } from "@/lib/types";
 import {
   MarketplaceHeader,
   FilterSidebar,
@@ -13,8 +13,17 @@ import {
   FilterValues,
 } from "@/components/marketplace";
 import { useListingsFeed } from "@/lib/queries/listings.queries";
+import type { ListingsFeedKeyParams } from "@/lib/query-keys";
 
-export function ListingsPageContent() {
+export interface ListingsPageContentProps {
+  initialData?: GetListingsResponse;
+  initialParams?: ListingsFeedKeyParams;
+}
+
+export function ListingsPageContent({
+  initialData,
+  initialParams,
+}: ListingsPageContentProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
 
@@ -49,11 +58,16 @@ export function ListingsPageContent() {
     isPending: isLoading,
     isPlaceholderData,
     isFetching,
-  } = useListingsFeed({
-    ...filters,
-    page: currentPage,
-    limit: 12,
-  });
+  } = useListingsFeed(
+    {
+      ...filters,
+      page: currentPage,
+      limit: 12,
+    },
+    initialData && initialParams
+      ? { params: initialParams, data: initialData }
+      : undefined
+  );
 
   const isTransitioning = isPlaceholderData && isFetching;
 
@@ -75,8 +89,7 @@ export function ListingsPageContent() {
     return count;
   }, [filters]);
 
-  // Update URL helper
-  const updateUrlWithFilters = React.useCallback(
+  const buildUrlWithFilters = React.useCallback(
     (newFilters: Partial<FilterValues>, newPage = 1) => {
       const merged = { ...filters, ...newFilters };
       const params = new URLSearchParams();
@@ -90,9 +103,17 @@ export function ListingsPageContent() {
       if (newPage > 1) params.set("page", String(newPage));
 
       const queryString = params.toString();
-      router.push(`/listings${queryString ? `?${queryString}` : ""}`, { scroll: false });
+      return `/listings${queryString ? `?${queryString}` : ""}`;
     },
-    [filters, router]
+    [filters]
+  );
+
+  // Update URL helper
+  const updateUrlWithFilters = React.useCallback(
+    (newFilters: Partial<FilterValues>, newPage = 1) => {
+      router.push(buildUrlWithFilters(newFilters, newPage), { scroll: false });
+    },
+    [buildUrlWithFilters, router]
   );
 
   const handleFilterChange = (newFilters: Partial<FilterValues>) => {
@@ -130,6 +151,7 @@ export function ListingsPageContent() {
 
         {/* Right Listings Section */}
         <section className="lg:col-span-9 flex flex-col gap-6 w-full">
+          <h2 className="sr-only">Marketplace Listings</h2>
           {/* Controls & Meta Bar */}
           <MarketplaceControls
             totalItems={pagination.total}
@@ -157,6 +179,7 @@ export function ListingsPageContent() {
               totalItems={pagination.total}
               currentCount={listings.length}
               isLoading={isTransitioning}
+              getPageHref={(page) => buildUrlWithFilters({}, page)}
               onPageChange={handlePageChange}
             />
           )}

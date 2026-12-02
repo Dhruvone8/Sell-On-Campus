@@ -2,43 +2,127 @@ import * as React from "react";
 import type { Metadata } from "next";
 import { ListingsPageContent } from "./listings-content";
 import { Skeleton } from "@/components/ui/skeleton";
-import { APP_LOGO_URL } from "@/lib/constants";
+import { API_URL } from "@/lib/constants";
+import type { GetListingsResponse } from "@/lib/types";
+import type { ListingsFeedKeyParams } from "@/lib/query-keys";
+import type { FilterValues } from "@/components/marketplace";
 
 const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL?.trim() || "https://selloncampus.site").replace(/\/+$/, "");
 
-export const metadata: Metadata = {
-  title: "Campus Marketplace — Buy & Sell College Gear | SellOnCampus",
-  description:
-    "Explore student listings for textbooks, electronics, dorm essentials, lab equipment, and campus cycles directly from verified university peers.",
-  alternates: {
-    canonical: `${siteUrl}/listings`,
-  },
-  openGraph: {
-    title: "Campus Marketplace — Buy & Sell College Gear | SellOnCampus",
-    description:
-      "Explore student listings for textbooks, electronics, dorm essentials, lab equipment, and campus cycles directly from verified university peers.",
-    url: `${siteUrl}/listings`,
-    siteName: "SellOnCampus",
-    type: "website",
-    images: APP_LOGO_URL
-      ? [
-          {
-            url: APP_LOGO_URL,
-            width: 1200,
-            height: 630,
-            alt: "SellOnCampus Marketplace",
+interface ListingsPageProps {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}
+
+function firstParam(val: string | string[] | undefined): string | undefined {
+  return Array.isArray(val) ? val[0] : val;
+}
+
+function parseListingsParams(
+  raw: Record<string, string | string[] | undefined>
+): ListingsFeedKeyParams {
+  const search = firstParam(raw.search)?.trim() || undefined;
+  const category = firstParam(raw.category)?.trim() || undefined;
+  const condition = (firstParam(raw.condition)?.trim() as FilterValues["condition"]) || undefined;
+  const minPrice = firstParam(raw.minPrice)?.trim() || undefined;
+  const maxPrice = firstParam(raw.maxPrice)?.trim() || undefined;
+  const sort = (firstParam(raw.sort)?.trim() as FilterValues["sort"]) || "newest";
+  const pageRaw = parseInt(firstParam(raw.page) || "1", 10);
+  const page = Number.isNaN(pageRaw) || pageRaw < 1 ? 1 : pageRaw;
+
+  return {
+    search,
+    category,
+    condition,
+    minPrice,
+    maxPrice,
+    sort,
+    page,
+    limit: 12,
+  };
+}
+
+async function getInitialListingsFeed(
+  params: ListingsFeedKeyParams
+): Promise<GetListingsResponse | undefined> {
+  try {
+    const query = new URLSearchParams();
+    query.set("page", String(params.page ?? 1));
+    query.set("limit", String(params.limit ?? 12));
+    query.set("sort", params.sort || "newest");
+    if (params.search) query.set("search", params.search);
+    if (params.category) query.set("category", params.category);
+    if (params.condition) query.set("condition", params.condition);
+    if (params.minPrice && !isNaN(Number(params.minPrice))) {
+      query.set("minPrice", params.minPrice);
+    }
+    if (params.maxPrice && !isNaN(Number(params.maxPrice))) {
+      query.set("maxPrice", params.maxPrice);
+    }
+
+    const res = await fetch(`${API_URL}/api/listings?${query.toString()}`, {
+      next: { revalidate: 60 },
+      headers: { Accept: "application/json" },
+    });
+    if (!res.ok) return undefined;
+    return (await res.json()) as GetListingsResponse;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function generateMetadata({
+  searchParams,
+}: ListingsPageProps): Promise<Metadata> {
+  const parsed = parseListingsParams(await searchParams);
+  const hasFilters = Boolean(
+    parsed.search ||
+      parsed.category ||
+      parsed.condition ||
+      parsed.minPrice ||
+      parsed.maxPrice ||
+      (parsed.sort && parsed.sort !== "newest")
+  );
+  const page = parsed.page ?? 1;
+  const canonicalUrl =
+    !hasFilters && page > 1
+      ? `${siteUrl}/listings?page=${page}`
+      : `${siteUrl}/listings`;
+
+  const title =
+    !hasFilters && page > 1
+      ? `Campus Marketplace (Page ${page}) — Buy & Sell College Gear`
+      : "Campus Marketplace — Buy & Sell College Gear";
+  const description =
+    "Explore student listings for textbooks, electronics, hostel essentials, lab equipment, and campus cycles directly from verified university peers.";
+
+  return {
+    title,
+    description,
+    alternates: {
+      canonical: canonicalUrl,
+    },
+    ...(hasFilters
+      ? {
+          robots: {
+            index: false,
+            follow: true,
           },
-        ]
-      : undefined,
-  },
-  twitter: {
-    card: "summary_large_image",
-    title: "Campus Marketplace — Buy & Sell College Gear | SellOnCampus",
-    description:
-      "Explore student listings for textbooks, electronics, dorm essentials, lab equipment, and campus cycles directly from verified university peers.",
-    images: APP_LOGO_URL ? [APP_LOGO_URL] : undefined,
-  },
-};
+        }
+      : {}),
+    openGraph: {
+      title: `${title} | SellOnCampus`,
+      description,
+      url: canonicalUrl,
+      siteName: "SellOnCampus",
+      type: "website",
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: `${title} | SellOnCampus`,
+      description,
+    },
+  };
+}
 
 function ListingsLoadingFallback() {
   return (
@@ -61,7 +145,10 @@ function ListingsLoadingFallback() {
   );
 }
 
-export default function ListingsPage() {
+export default async function ListingsPage({ searchParams }: ListingsPageProps) {
+  const parsedParams = parseListingsParams(await searchParams);
+  const initialData = await getInitialListingsFeed(parsedParams);
+
   const structuredData = {
     "@context": "https://schema.org",
     "@graph": [
@@ -71,7 +158,7 @@ export default function ListingsPage() {
         url: `${siteUrl}/listings`,
         name: "Campus Marketplace — Buy & Sell College Gear | SellOnCampus",
         description:
-          "Explore student listings for textbooks, electronics, dorm essentials, lab equipment, and campus cycles directly from verified university peers.",
+          "Explore student listings for textbooks, electronics, hostel essentials, lab equipment, and campus cycles directly from verified university peers.",
         isPartOf: {
           "@type": "WebSite",
           "@id": `${siteUrl}/#website`,
@@ -108,7 +195,7 @@ export default function ListingsPage() {
         }}
       />
       <React.Suspense fallback={<ListingsLoadingFallback />}>
-        <ListingsPageContent />
+        <ListingsPageContent initialData={initialData} initialParams={parsedParams} />
       </React.Suspense>
     </>
   );

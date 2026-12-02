@@ -9,7 +9,7 @@ interface PageProps {
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { id } = await params;
   return {
-    title: "Edit Listing | SellOnCampus",
+    title: "Edit Listing",
     description: "Update details, price, condition, and status for your campus listing.",
     robots: {
       index: false,

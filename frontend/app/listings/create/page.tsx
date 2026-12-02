@@ -5,9 +5,9 @@ import { CreatePageContent } from "./create-page-content";
 const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL?.trim() || "https://selloncampus.site").replace(/\/+$/, "");
 
 export const metadata: Metadata = {
-  title: "Post a Listing | SellOnCampus",
+  title: "Post a Listing",
   description:
-    "Sell your textbooks, electronics, dorm essentials, and cycles directly to campus students. 0% platform fee.",
+    "Sell your textbooks, electronics, hostel essentials, and cycles directly to campus students. 0% platform fee.",
   robots: {
     index: false,
     follow: true,
