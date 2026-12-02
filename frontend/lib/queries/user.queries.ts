@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { API_URL } from "@/lib/constants";
 import { fetchApiJson } from "@/lib/query-client";
 import { queryKeys } from "@/lib/query-keys";
+import { useAuthStore } from "@/lib/stores/auth.store";
 import type { UserProfile } from "@/lib/types";
 
 export function useMyProfile(enabled = true) {
@@ -32,7 +33,19 @@ export function useUpdateProfileMutation() {
         }
       );
     },
-    onSuccess: (data) => {
+    onMutate: async () => {
+      const sessionGen = useAuthStore.getState().sessionGeneration;
+      await queryClient.cancelQueries({ queryKey: queryKeys.users.me() });
+      return { sessionGen };
+    },
+    onSuccess: async (data, _variables, context) => {
+      if (useAuthStore.getState().sessionGeneration !== context?.sessionGen) {
+        return;
+      }
+      await queryClient.cancelQueries({ queryKey: queryKeys.users.me() });
+      if (useAuthStore.getState().sessionGeneration !== context?.sessionGen) {
+        return;
+      }
       if (data.user) {
         queryClient.setQueryData(queryKeys.users.me(), data.user);
       }

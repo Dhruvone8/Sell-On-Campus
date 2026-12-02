@@ -36,9 +36,12 @@ export default function ProfilePage() {
   const {
     data: listings = [],
     isPending: isListingsPending,
+    isError: isListingsError,
+    error: listingsError,
+    refetch: refetchListings,
   } = useMyListings(50, shouldFetch);
 
-  const isLoadingData = isAuthenticated && (isUserPending || isListingsPending) && !user;
+  const isLoadingData = isAuthenticated && isUserPending && !user;
   const error = userError ? userError.message : null;
 
   const [activeTab, setActiveTab] = React.useState<ProfileTab>("LISTINGS");
@@ -136,6 +139,8 @@ export default function ProfilePage() {
             totalListings={counts.ALL}
             activeListings={counts.ACTIVE}
             soldListings={counts.SOLD}
+            isListingsLoading={isListingsPending}
+            isListingsError={isListingsError}
             onEditClick={() => setActiveTab("SETTINGS")}
           />
         )}
@@ -154,7 +159,11 @@ export default function ProfilePage() {
               )}
             >
               <Package className="w-4 h-4" />
-              <span>My Listings ({counts.ALL})</span>
+              <span>
+                {isListingsPending || isListingsError
+                  ? "My Listings"
+                  : `My Listings (${counts.ALL})`}
+              </span>
             </button>
 
             <button
@@ -198,9 +207,11 @@ export default function ProfilePage() {
                       )}
                     >
                       <span>{tab.label}</span>
-                      <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-white/20 text-inherit">
-                        {counts[tab.id]}
-                      </span>
+                      {!isListingsPending && !isListingsError && (
+                        <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-white/20 text-inherit">
+                          {counts[tab.id]}
+                        </span>
+                      )}
                     </button>
                   ))}
                 </div>
@@ -215,7 +226,35 @@ export default function ProfilePage() {
               </div>
 
               {/* Items Stream */}
-              {filteredListings.length > 0 ? (
+              {isListingsPending ? (
+                <div className="bg-white rounded-3xl border border-charcoal-200/80 p-10 text-center space-y-3">
+                  <Loader2 className="w-6 h-6 animate-spin text-brand-500 mx-auto" />
+                  <p className="text-sm font-semibold text-charcoal-700 font-jakarta">
+                    Loading your listings...
+                  </p>
+                </div>
+              ) : isListingsError ? (
+                <div className="bg-white rounded-3xl border border-red-200/80 p-10 text-center space-y-3">
+                  <div className="w-12 h-12 rounded-2xl bg-red-50 flex items-center justify-center mx-auto text-red-500">
+                    <AlertCircle className="w-6 h-6" />
+                  </div>
+                  <h3 className="text-base font-bold text-charcoal-900 font-jakarta">
+                    Failed to load your listings
+                  </h3>
+                  <p className="text-xs text-charcoal-500 max-w-sm mx-auto">
+                    {listingsError instanceof Error
+                      ? listingsError.message
+                      : "We couldn't load your listings right now. Please try again."}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void refetchListings()}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold text-white bg-brand-500 hover:bg-brand-600 transition-colors cursor-pointer"
+                  >
+                    Try Again
+                  </button>
+                </div>
+              ) : filteredListings.length > 0 ? (
                 <div className="space-y-4">
                   {filteredListings.map((listing) => (
                     <MyListingCard

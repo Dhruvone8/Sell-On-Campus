@@ -44,11 +44,18 @@ export function ListingsPageContent() {
   const [layout, setLayout] = React.useState<"grid" | "list">("grid");
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = React.useState(false);
 
-  const { data, isPending: isLoading } = useListingsFeed({
+  const {
+    data,
+    isPending: isLoading,
+    isPlaceholderData,
+    isFetching,
+  } = useListingsFeed({
     ...filters,
     page: currentPage,
     limit: 12,
   });
+
+  const isTransitioning = isPlaceholderData && isFetching;
 
   const listings = data?.listings || [];
   const pagination: ListingPagination = data?.pagination || {
@@ -136,6 +143,7 @@ export function ListingsPageContent() {
           <MarketplaceGrid
             listings={listings}
             isLoading={isLoading}
+            isUpdating={isTransitioning}
             layout={layout}
             onResetFilters={handleResetFilters}
             hasActiveFilters={activeFilterCount > 0}
@@ -144,10 +152,11 @@ export function ListingsPageContent() {
           {/* Pagination Controls */}
           {!isLoading && pagination.totalPages > 1 && (
             <MarketplacePagination
-              currentPage={pagination.page}
+              currentPage={currentPage}
               totalPages={pagination.totalPages}
               totalItems={pagination.total}
               currentCount={listings.length}
+              isLoading={isTransitioning}
               onPageChange={handlePageChange}
             />
           )}

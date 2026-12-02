@@ -9,6 +9,7 @@ import {
 import { API_URL } from "@/lib/constants";
 import { fetchApiJson } from "@/lib/query-client";
 import { queryKeys, ListingsFeedKeyParams } from "@/lib/query-keys";
+import { useAuthStore } from "@/lib/stores/auth.store";
 import type {
   Category,
   GetListingsResponse,
@@ -169,22 +170,29 @@ export function useUpdateListingStatusMutation() {
       );
     },
     onMutate: async ({ listingId, status }) => {
+      const sessionGen = useAuthStore.getState().sessionGeneration;
       await queryClient.cancelQueries({ queryKey: queryKeys.listings.detail(listingId) });
       await queryClient.cancelQueries({ queryKey: queryKeys.listings.mineAll() });
 
-      const previousDetail = queryClient.getQueryData<Listing>(
+      const previousDetailStatus = queryClient.getQueryData<Listing>(
         queryKeys.listings.detail(listingId)
-      );
+      )?.status;
+
+      const previousMineStatuses = new Map<readonly unknown[], Listing["status"]>();
       const previousMineQueries = queryClient.getQueriesData<Listing[]>({
         queryKey: queryKeys.listings.mineAll(),
       });
-
-      if (previousDetail) {
-        queryClient.setQueryData<Listing>(queryKeys.listings.detail(listingId), {
-          ...previousDetail,
-          status,
-        });
+      for (const [key, data] of previousMineQueries) {
+        const match = data?.find((item) => item.id === listingId);
+        if (match) {
+          previousMineStatuses.set(key, match.status);
+        }
       }
+
+      queryClient.setQueryData<Listing>(
+        queryKeys.listings.detail(listingId),
+        (old) => (old ? { ...old, status } : old)
+      );
 
       queryClient.setQueriesData<Listing[]>(
         { queryKey: queryKeys.listings.mineAll() },
@@ -194,26 +202,36 @@ export function useUpdateListingStatusMutation() {
           )
       );
 
-      return { previousDetail, previousMineQueries };
+      return { sessionGen, previousDetailStatus, previousMineStatuses };
     },
     onError: (_err, { listingId }, context) => {
-      if (context?.previousDetail) {
-        queryClient.setQueryData(
+      if (!context || useAuthStore.getState().sessionGeneration !== context.sessionGen) {
+        return;
+      }
+      if (context.previousDetailStatus !== undefined) {
+        const rollbackStatus = context.previousDetailStatus;
+        queryClient.setQueryData<Listing>(
           queryKeys.listings.detail(listingId),
-          context.previousDetail
+          (old) => (old ? { ...old, status: rollbackStatus } : old)
         );
       }
-      if (context?.previousMineQueries) {
-        context.previousMineQueries.forEach(([key, data]) => {
-          queryClient.setQueryData(key, data);
-        });
-      }
+      context.previousMineStatuses.forEach((prevStatus, key) => {
+        queryClient.setQueryData<Listing[]>(key, (old) =>
+          old?.map((item) =>
+            item.id === listingId ? { ...item, status: prevStatus } : item
+          )
+        );
+      });
     },
-    onSettled: (_data, _err, { listingId }) => {
+    onSettled: (_data, _err, { listingId }, context) => {
+      if (useAuthStore.getState().sessionGeneration !== context?.sessionGen) {
+        return;
+      }
       queryClient.invalidateQueries({ queryKey: queryKeys.listings.detail(listingId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.listings.mineAll() });
       queryClient.invalidateQueries({ queryKey: queryKeys.listings.feeds() });
-      queryClient.invalidateQueries({ queryKey: ["listings", "recent"] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.listings.recentAll() });
+      queryClient.invalidateQueries({ queryKey: queryKeys.listings.relatedAll() });
     },
   });
 }
@@ -228,7 +246,13 @@ export function useDeleteListingMutation() {
         { method: "DELETE" }
       );
     },
-    onSuccess: (_data, listingId) => {
+    onMutate: () => {
+      return { sessionGen: useAuthStore.getState().sessionGeneration };
+    },
+    onSuccess: (_data, listingId, context) => {
+      if (useAuthStore.getState().sessionGeneration !== context?.sessionGen) {
+        return;
+      }
       queryClient.setQueriesData<Listing[]>(
         { queryKey: queryKeys.listings.mineAll() },
         (old) => old?.filter((item) => item.id !== listingId)
@@ -236,7 +260,8 @@ export function useDeleteListingMutation() {
       queryClient.removeQueries({ queryKey: queryKeys.listings.detail(listingId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.listings.mineAll() });
       queryClient.invalidateQueries({ queryKey: queryKeys.listings.feeds() });
-      queryClient.invalidateQueries({ queryKey: ["listings", "recent"] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.listings.recentAll() });
+      queryClient.invalidateQueries({ queryKey: queryKeys.listings.relatedAll() });
     },
   });
 }
@@ -254,7 +279,13 @@ export function useCreateListingMutation() {
         }
       );
     },
-    onSuccess: (data) => {
+    onMutate: () => {
+      return { sessionGen: useAuthStore.getState().sessionGeneration };
+    },
+    onSuccess: (data, _variables, context) => {
+      if (useAuthStore.getState().sessionGeneration !== context?.sessionGen) {
+        return;
+      }
       if (data.listing) {
         queryClient.setQueryData(
           queryKeys.listings.detail(data.listing.id),
@@ -263,7 +294,8 @@ export function useCreateListingMutation() {
       }
       queryClient.invalidateQueries({ queryKey: queryKeys.listings.mineAll() });
       queryClient.invalidateQueries({ queryKey: queryKeys.listings.feeds() });
-      queryClient.invalidateQueries({ queryKey: ["listings", "recent"] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.listings.recentAll() });
+      queryClient.invalidateQueries({ queryKey: queryKeys.listings.relatedAll() });
     },
   });
 }
@@ -287,14 +319,21 @@ export function useUpdateListingMutation() {
         }
       );
     },
-    onSuccess: (data, { listingId }) => {
+    onMutate: () => {
+      return { sessionGen: useAuthStore.getState().sessionGeneration };
+    },
+    onSuccess: (data, { listingId }, context) => {
+      if (useAuthStore.getState().sessionGeneration !== context?.sessionGen) {
+        return;
+      }
       if (data.listing) {
         queryClient.setQueryData(queryKeys.listings.detail(listingId), data.listing);
       }
       queryClient.invalidateQueries({ queryKey: queryKeys.listings.detail(listingId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.listings.mineAll() });
       queryClient.invalidateQueries({ queryKey: queryKeys.listings.feeds() });
-      queryClient.invalidateQueries({ queryKey: ["listings", "recent"] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.listings.recentAll() });
+      queryClient.invalidateQueries({ queryKey: queryKeys.listings.relatedAll() });
     },
   });
 }

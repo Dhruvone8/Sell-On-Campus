@@ -20,6 +20,8 @@ export interface ProfileHeaderProps {
   totalListings: number;
   activeListings: number;
   soldListings: number;
+  isListingsLoading?: boolean;
+  isListingsError?: boolean;
   onEditClick: () => void;
 }
 
@@ -28,9 +30,13 @@ export function ProfileHeader({
   totalListings,
   activeListings,
   soldListings,
+  isListingsLoading = false,
+  isListingsError = false,
   onEditClick,
 }: ProfileHeaderProps) {
   const initials = getInitials(user.name || "Campus Student");
+  const formatCount = (value: number) =>
+    isListingsLoading || isListingsError ? "—" : value;
 
   return (
     <div className="bg-white rounded-3xl border border-charcoal-200/80 p-4 sm:p-8 shadow-xs space-y-6">
@@ -115,7 +121,7 @@ export function ProfileHeader({
             </span>
           </div>
           <p className="text-base min-[360px]:text-lg sm:text-2xl font-black text-charcoal-900 font-jakarta">
-            {totalListings}
+            {formatCount(totalListings)}
           </p>
         </div>
 
@@ -127,7 +133,7 @@ export function ProfileHeader({
             </span>
           </div>
           <p className="text-base min-[360px]:text-lg sm:text-2xl font-black text-emerald-700 font-jakarta">
-            {activeListings}
+            {formatCount(activeListings)}
           </p>
         </div>
 
@@ -139,7 +145,7 @@ export function ProfileHeader({
             </span>
           </div>
           <p className="text-base min-[360px]:text-lg sm:text-2xl font-black text-charcoal-700 font-jakarta">
-            {soldListings}
+            {formatCount(soldListings)}
           </p>
         </div>
       </div>

@@ -160,8 +160,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const checkAuth = React.useCallback(async () => {
+    const genBefore = useAuthStore.getState().sessionGeneration;
     try {
       const { authed, user: authedUser, unreadMessages, unreadNotifications } = await verifyAndRefreshAuth();
+      if (useAuthStore.getState().sessionGeneration !== genBefore) {
+        return;
+      }
       setIsAuthenticated(authed);
       setUser(authedUser);
       setUnreadMessagesCount(unreadMessages);
@@ -235,6 +239,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUnreadNotificationsCount(0);
       resetAuth();
       resetInbox();
+      void queryClient.cancelQueries();
       queryClient.clear();
       router.push("/login");
       router.refresh();
@@ -245,8 +250,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     let isMounted = true;
 
     async function initializeAuth() {
+      const genBefore = useAuthStore.getState().sessionGeneration;
       const { authed, user: authedUser, unreadMessages, unreadNotifications } = await verifyAndRefreshAuth();
       if (!isMounted) return;
+      if (useAuthStore.getState().sessionGeneration !== genBefore) {
+        setIsLoading(false);
+        return;
+      }
       setIsAuthenticated(authed);
       setUser(authedUser);
       setUnreadMessagesCount(unreadMessages);

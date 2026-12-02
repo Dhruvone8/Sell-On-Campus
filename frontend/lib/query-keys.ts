@@ -12,11 +12,13 @@ export interface ListingsFeedKeyParams {
 export const queryKeys = {
   listings: {
     all: ["listings"] as const,
+    recentAll: () => ["listings", "recent"] as const,
     recent: (limit = 8) => ["listings", "recent", limit] as const,
     feeds: () => ["listings", "feed"] as const,
     feed: (params: ListingsFeedKeyParams) => ["listings", "feed", params] as const,
     details: () => ["listings", "detail"] as const,
     detail: (id: string) => ["listings", "detail", id] as const,
+    relatedAll: () => ["listings", "related"] as const,
     related: (categoryName?: string, currentId?: string) =>
       ["listings", "related", categoryName ?? "", currentId ?? ""] as const,
     mine: (limit = 50) => ["listings", "mine", limit] as const,
