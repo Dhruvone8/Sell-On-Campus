@@ -33,6 +33,17 @@ const nextConfig: NextConfig = {
   async redirects() {
     return [
       {
+        source: "/:path*",
+        has: [
+          {
+            type: "host",
+            value: "www.selloncampus.site",
+          },
+        ],
+        destination: "https://selloncampus.site/:path*",
+        permanent: true,
+      },
+      {
         source: "/browse",
         destination: "/listings",
         permanent: true,

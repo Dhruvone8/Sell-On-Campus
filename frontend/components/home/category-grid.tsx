@@ -28,7 +28,7 @@ const CATEGORIES: CampusCategory[] = [
     icon: Laptop,
   },
   {
-    name: "Dorm & Living",
+    name: "Hostel & Living",
     slug: "Hostel",
     icon: Armchair,
   },

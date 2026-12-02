@@ -55,11 +55,12 @@ export function FaqSection() {
                   </div>
                 </button>
 
-                {isOpen && (
-                  <div className="px-5 sm:px-6 pb-5 sm:pb-6 pt-0 text-sm sm:text-base text-charcoal-600 leading-relaxed border-t border-charcoal-100 mt-1">
-                    <p className="pt-3">{faq.answer}</p>
-                  </div>
-                )}
+                <div
+                  hidden={!isOpen}
+                  className="px-5 sm:px-6 pb-5 sm:pb-6 pt-0 text-sm sm:text-base text-charcoal-600 leading-relaxed border-t border-charcoal-100 mt-1"
+                >
+                  <p className="pt-3">{faq.answer}</p>
+                </div>
               </div>
             );
           })}

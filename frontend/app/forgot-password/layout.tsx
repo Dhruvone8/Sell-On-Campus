@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Reset Account Password | SellOnCampus",
+  title: "Reset Account Password",
   description:
     "Request a secure one-time passcode to verify your identity and recover access to your SellOnCampus student account.",
   robots: {

@@ -1,5 +1,6 @@
 import * as React from "react";
 import type { Metadata } from "next";
+import { notFound } from "next/navigation";
 import { ListingDetailContent } from "./listing-detail-content";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Listing } from "@/lib/types";
@@ -16,22 +17,23 @@ const siteUrl = (
 ).replace(/\/+$/, "");
 
 async function getListing(id: string): Promise<Listing | null> {
-  try {
-    const res = await fetch(`${API_URL}/api/listings/${id}`, {
-      next: { revalidate: 60 },
-      headers: {
-        Accept: "application/json",
-      },
-    });
+  const res = await fetch(`${API_URL}/api/listings/${id}`, {
+    next: { revalidate: 60 },
+    headers: {
+      Accept: "application/json",
+    },
+  });
 
-    if (res.ok) {
-      const data = await res.json();
-      return data.listing || null;
-    }
-  } catch (error) {
-    console.warn("Unable to fetch dynamic listing for id:", id, error);
+  if (res.status === 404) {
+    return null;
   }
-  return null;
+
+  if (!res.ok) {
+    throw new Error(`Listing API returned ${res.status} for id=${id}`);
+  }
+
+  const data = await res.json();
+  return data.listing ?? null;
 }
 
 const CONDITION_SCHEMA_MAP: Record<string, string> = {
@@ -41,63 +43,83 @@ const CONDITION_SCHEMA_MAP: Record<string, string> = {
   FAIR: "https://schema.org/UsedCondition",
 };
 
+const CONDITION_LABEL_MAP: Record<string, string> = {
+  NEW: "Brand New",
+  LIKE_NEW: "Like New",
+  GOOD: "Good Condition",
+  FAIR: "Fair Condition",
+};
+
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { id } = await params;
   const listing = await getListing(id);
 
-  if (listing) {
-    const title = `${listing.title} | SellOnCampus`;
-    const priceFormatted = listing.price
-      ? `₹${Number(listing.price).toLocaleString("en-IN")}`
-      : "";
-    const descSnippet = listing.description
-      ? listing.description.replace(/\s+/g, " ").trim().slice(0, 160)
-      : "Buy and sell pre-owned campus essentials directly from verified university peers on SellOnCampus.";
-    const description = priceFormatted
-      ? `${priceFormatted} • ${descSnippet}`
-      : descSnippet;
-
-    const mainImage = listing.images?.[0]?.imageUrl || APP_LOGO_URL;
-    const pageUrl = `${siteUrl}/listings/${id}`;
-
-    return {
-      title,
-      description,
-      openGraph: {
-        title,
-        description,
-        url: pageUrl,
-        siteName: "SellOnCampus",
-        type: "website",
-        images: mainImage
-          ? [
-              {
-                url: mainImage,
-                width: 1200,
-                height: 630,
-                alt: listing.title,
-              },
-            ]
-          : undefined,
-      },
-      twitter: {
-        card: "summary_large_image",
-        title,
-        description,
-        images: mainImage ? [mainImage] : undefined,
-      },
-      alternates: {
-        canonical: pageUrl,
-      },
-    };
+  if (!listing) {
+    notFound();
   }
 
+  const baseTitle =
+    listing.title.length > 36
+      ? `${listing.title.slice(0, 33).trimEnd()}...`
+      : listing.title;
+  const condLabel = listing.condition
+    ? CONDITION_LABEL_MAP[listing.condition] || "Used"
+    : "Used";
+  const numericPrice = Number(listing.price);
+  const hasValidPrice =
+    listing.price !== undefined &&
+    listing.price !== null &&
+    Number.isFinite(numericPrice) &&
+    numericPrice > 0;
+  const priceFormatted = hasValidPrice
+    ? `₹${numericPrice.toLocaleString("en-IN")}`
+    : "";
+
+  const title = priceFormatted
+    ? `${baseTitle} – ${condLabel}, ${priceFormatted}`
+    : `${baseTitle} – ${condLabel}`;
+
+  const descSnippet = listing.description
+    ? listing.description.replace(/\s+/g, " ").trim().slice(0, 155)
+    : "Buy and sell pre-owned campus essentials directly from verified university peers on SellOnCampus.";
+  const description = priceFormatted
+    ? `${priceFormatted} • ${descSnippet}`
+    : descSnippet;
+
+  const userPhoto = listing.images?.[0]?.imageUrl;
+  const mainImage = userPhoto || APP_LOGO_URL;
+  const pageUrl = `${siteUrl}/listings/${id}`;
+
   return {
-    title: "Listing Details | SellOnCampus",
-    description:
-      "View item specifications, condition, campus handoff locations, and contact the student seller directly on SellOnCampus.",
+    title,
+    description,
+    robots: {
+      index: listing.status !== "SOLD",
+      follow: true,
+    },
+    openGraph: {
+      title: `${title} | SellOnCampus`,
+      description,
+      url: pageUrl,
+      siteName: "SellOnCampus",
+      type: "website",
+      images: mainImage
+        ? [
+            {
+              url: mainImage,
+              alt: listing.title,
+            },
+          ]
+        : undefined,
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: `${title} | SellOnCampus`,
+      description,
+      images: mainImage ? [mainImage] : undefined,
+    },
     alternates: {
-      canonical: `${siteUrl}/listings/${id}`,
+      canonical: pageUrl,
     },
   };
 }
@@ -130,91 +152,104 @@ export default async function ListingDetailPage({ params }: PageProps) {
   const { id } = await params;
   const listing = await getListing(id);
 
+  if (!listing) {
+    notFound();
+  }
+
   const pageUrl = `${siteUrl}/listings/${id}`;
-  const images = listing?.images?.map((img) => img.imageUrl) || [];
+  const images = listing.images?.map((img) => img.imageUrl) || [];
   if (images.length === 0 && APP_LOGO_URL) {
     images.push(APP_LOGO_URL);
   }
 
-  const categoryName = listing?.category?.name || "Campus Gear";
+  const categoryName = listing.category?.name || "Campus Gear";
+  const numericPrice = Number(listing.price);
+  const hasValidOfferPrice =
+    listing.price !== undefined &&
+    listing.price !== null &&
+    Number.isFinite(numericPrice) &&
+    numericPrice >= 0;
+
+  const availability =
+    listing.status === "SOLD"
+      ? "https://schema.org/SoldOut"
+      : listing.status === "RESERVED"
+      ? "https://schema.org/LimitedAvailability"
+      : "https://schema.org/InStock";
 
   // Structured Data (Product + BreadcrumbList)
-  const structuredData = listing
-    ? {
-        "@context": "https://schema.org",
-        "@graph": [
-          {
-            "@type": "Product",
-            "@id": `${pageUrl}#product`,
-            name: listing.title,
-            description: listing.description,
-            image: images,
-            category: categoryName,
-            ...(listing.brand ? { brand: { "@type": "Brand", name: listing.brand } } : {}),
-            ...(listing.model ? { model: listing.model } : {}),
-            offers: {
-              "@type": "Offer",
-              url: pageUrl,
-              price: Number(listing.price || 0),
-              priceCurrency: "INR",
-              priceValidUntil: new Date(Date.now() + 60 * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
-              itemCondition:
-                (listing.condition && CONDITION_SCHEMA_MAP[listing.condition]) ||
-                "https://schema.org/UsedCondition",
-              availability:
-                listing.status === "SOLD"
-                  ? "https://schema.org/OutOfStock"
-                  : "https://schema.org/InStock",
-              seller: {
-                "@type": "Person",
-                name: listing.seller?.name || "Verified Student Seller",
+  const structuredData = {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "Product",
+        "@id": `${pageUrl}#product`,
+        name: listing.title,
+        description: listing.description,
+        image: images,
+        category: categoryName,
+        ...(listing.brand ? { brand: { "@type": "Brand", name: listing.brand } } : {}),
+        ...(listing.model ? { model: listing.model } : {}),
+        ...(hasValidOfferPrice
+          ? {
+              offers: {
+                "@type": "Offer",
+                url: pageUrl,
+                price: numericPrice,
+                priceCurrency: "INR",
+                itemCondition:
+                  (listing.condition && CONDITION_SCHEMA_MAP[listing.condition]) ||
+                  "https://schema.org/UsedCondition",
+                availability,
+                seller: {
+                  "@type": "Organization",
+                  name: "Verified campus student seller",
+                },
               },
-            },
+            }
+          : {}),
+      },
+      {
+        "@type": "BreadcrumbList",
+        "@id": `${pageUrl}#breadcrumb`,
+        itemListElement: [
+          {
+            "@type": "ListItem",
+            position: 1,
+            name: "Home",
+            item: siteUrl,
           },
           {
-            "@type": "BreadcrumbList",
-            "@id": `${pageUrl}#breadcrumb`,
-            itemListElement: [
-              {
-                "@type": "ListItem",
-                position: 1,
-                name: "Home",
-                item: siteUrl,
-              },
-              {
-                "@type": "ListItem",
-                position: 2,
-                name: "Marketplace",
-                item: `${siteUrl}/listings`,
-              },
-              {
-                "@type": "ListItem",
-                position: 3,
-                name: categoryName,
-                item: `${siteUrl}/listings?category=${encodeURIComponent(categoryName)}`,
-              },
-              {
-                "@type": "ListItem",
-                position: 4,
-                name: listing.title,
-                item: pageUrl,
-              },
-            ],
+            "@type": "ListItem",
+            position: 2,
+            name: "Marketplace",
+            item: `${siteUrl}/listings`,
+          },
+          {
+            "@type": "ListItem",
+            position: 3,
+            name: categoryName,
+            item: `${siteUrl}/listings?category=${encodeURIComponent(categoryName)}`,
+          },
+          {
+            "@type": "ListItem",
+            position: 4,
+            name: listing.title,
+            item: pageUrl,
           },
         ],
-      }
-    : null;
+      },
+    ],
+  };
 
   return (
     <>
-      {structuredData && (
-        <script
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{
-            __html: JSON.stringify(structuredData).replace(/</g, "\\u003c"),
-          }}
-        />
-      )}
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify(structuredData).replace(/</g, "\\u003c"),
+        }}
+      />
       <React.Suspense fallback={<DetailLoadingFallback />}>
         <ListingDetailContent id={id} initialListing={listing} />
       </React.Suspense>

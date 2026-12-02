@@ -1,14 +1,14 @@
 import type { Metadata, Viewport } from "next";
-import { Plus_Jakarta_Sans } from "next/font/google";
+import localFont from "next/font/local";
 import ReactDOM from "react-dom";
 import "./globals.css";
 import { AppShell } from "@/components/layout";
 import { APP_LOGO_URL, APP_FAVICON_URL, getFaviconUrl } from "@/lib/constants";
 
-const plusJakartaSans = Plus_Jakarta_Sans({
+const plusJakartaSans = localFont({
+  src: "./fonts/plus-jakarta-sans-latin.woff2",
   variable: "--font-jakarta",
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700", "800"],
+  weight: "400 800",
   display: "swap",
 });
 
@@ -28,10 +28,7 @@ export const metadata: Metadata = {
     template: "%s | SellOnCampus",
   },
   description:
-    "Direct student-to-student campus marketplace. Buy and sell textbooks, electronics, cycles, and dorm essentials with verified students.",
-  alternates: {
-    canonical: siteBaseUrl,
-  },
+    "Direct student-to-student campus marketplace. Buy and sell textbooks, electronics, cycles, and hostel essentials with verified students.",
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,
@@ -43,7 +40,7 @@ export const metadata: Metadata = {
     "sell textbooks",
     "student marketplace",
     "buy college books",
-    "used dorm essentials",
+    "used hostel essentials",
     "student to student campus sales",
     "campus cycles",
     "university gear exchange",
@@ -51,17 +48,15 @@ export const metadata: Metadata = {
   openGraph: {
     title: "SellOnCampus — Campus Marketplace",
     description:
-      "Direct student-to-student campus marketplace. Buy and sell textbooks, electronics, cycles, and dorm essentials with verified students.",
+      "Direct student-to-student campus marketplace. Buy and sell textbooks, electronics, cycles, and hostel essentials with verified students.",
     url: siteBaseUrl,
     siteName: "SellOnCampus",
-    locale: "en_US",
+    locale: "en_IN",
     type: "website",
     images: APP_LOGO_URL
       ? [
           {
             url: APP_LOGO_URL,
-            width: 1200,
-            height: 630,
             alt: "SellOnCampus Logo",
           },
         ]
@@ -71,7 +66,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "SellOnCampus — Campus Marketplace",
     description:
-      "Direct student-to-student campus marketplace. Buy and sell textbooks, electronics, cycles, and dorm essentials with verified students.",
+      "Direct student-to-student campus marketplace. Buy and sell textbooks, electronics, cycles, and hostel essentials with verified students.",
     images: APP_LOGO_URL ? [APP_LOGO_URL] : undefined,
   },
   robots: {

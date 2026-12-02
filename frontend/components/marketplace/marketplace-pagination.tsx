@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
 export interface MarketplacePaginationProps {
@@ -9,6 +10,7 @@ export interface MarketplacePaginationProps {
   totalItems: number;
   currentCount: number;
   isLoading?: boolean;
+  getPageHref?: (page: number) => string;
   onPageChange: (page: number) => void;
 }
 
@@ -18,6 +20,7 @@ export function MarketplacePagination({
   totalItems,
   currentCount,
   isLoading = false,
+  getPageHref,
   onPageChange,
 }: MarketplacePaginationProps) {
   if (totalPages <= 1 && totalItems <= currentCount) {
@@ -72,17 +75,40 @@ export function MarketplacePagination({
             return null;
           }
 
+          const pageClassName = `w-8 h-8 sm:w-9 sm:h-9 rounded-xl text-xs font-bold transition-all inline-flex items-center justify-center ${
+            isLoading ? "opacity-50 pointer-events-none" : "cursor-pointer"
+          } ${
+            isActive
+              ? "bg-charcoal-900 text-white shadow-xs"
+              : "bg-white border border-charcoal-200/80 text-charcoal-700 hover:bg-charcoal-50"
+          }`;
+
+          if (getPageHref) {
+            return (
+              <Link
+                key={page}
+                href={getPageHref(page)}
+                scroll={false}
+                aria-current={isActive ? "page" : undefined}
+                aria-disabled={isLoading}
+                onClick={(e) => {
+                  e.preventDefault();
+                  if (!isLoading) onPageChange(page);
+                }}
+                className={pageClassName}
+              >
+                {page}
+              </Link>
+            );
+          }
+
           return (
             <button
               key={page}
               type="button"
               disabled={isLoading}
               onClick={() => onPageChange(page)}
-              className={`w-8 h-8 sm:w-9 sm:h-9 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                isActive
-                  ? "bg-charcoal-900 text-white shadow-xs"
-                  : "bg-white border border-charcoal-200/80 text-charcoal-700 hover:bg-charcoal-50"
-              }`}
+              className={pageClassName}
             >
               {page}
             </button>

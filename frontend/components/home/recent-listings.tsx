@@ -5,9 +5,15 @@ import Link from "next/link";
 import { ListingCard, ListingCardSkeleton } from "@/components/listings/listing-card";
 import { ArrowRight, PackageOpen, PlusCircle } from "lucide-react";
 import { useRecentListings } from "@/lib/queries/listings.queries";
+import type { Listing } from "@/lib/types";
 
-export function RecentListings() {
-  const { data: listings = [], isPending: isLoading, error, refetch } = useRecentListings(8);
+export function RecentListings({ initialListings }: { initialListings?: Listing[] }) {
+  const {
+    data: listings = [],
+    isPending: isLoading,
+    error,
+    refetch,
+  } = useRecentListings(8, initialListings);
 
   return (
     <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-14 w-full">
@@ -24,7 +30,7 @@ export function RecentListings() {
             </h2>
           </div>
           <p className="text-sm text-charcoal-500 mt-1 pl-[22px]">
-            Fresh items posted by students across campus dorms
+            Fresh items posted by students across campus hostels
           </p>
         </div>
 
@@ -61,7 +67,7 @@ export function RecentListings() {
           <p className="text-sm text-charcoal-500 mt-1 max-w-md mx-auto leading-relaxed">
             {error
               ? "We couldn't connect to the campus marketplace server. Check your connection or try again."
-              : "Be the first student to post an item on your campus network! Textbooks, tech, cycles, and dorm essentials sell fast."}
+              : "Be the first student to post an item on your campus network! Textbooks, tech, cycles, and hostel essentials sell fast."}
           </p>
           <div className="mt-6 flex items-center justify-center gap-3">
             {error ? (
