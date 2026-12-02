@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Listing, GetListingsResponse, ListingPagination } from "@/lib/types";
+import { ListingPagination } from "@/lib/types";
 import {
   MarketplaceHeader,
   FilterSidebar,
@@ -12,7 +12,7 @@ import {
   MarketplacePagination,
   FilterValues,
 } from "@/components/marketplace";
-import { API_URL } from "@/lib/constants";
+import { useListingsFeed } from "@/lib/queries/listings.queries";
 
 export function ListingsPageContent() {
   const router = useRouter();
@@ -44,15 +44,26 @@ export function ListingsPageContent() {
   const [layout, setLayout] = React.useState<"grid" | "list">("grid");
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = React.useState(false);
 
-  // Data fetching state
-  const [listings, setListings] = React.useState<Listing[]>([]);
-  const [pagination, setPagination] = React.useState<ListingPagination>({
-    page: 1,
+  const {
+    data,
+    isPending: isLoading,
+    isPlaceholderData,
+    isFetching,
+  } = useListingsFeed({
+    ...filters,
+    page: currentPage,
     limit: 12,
-    total: 0,
-    totalPages: 1,
   });
-  const [isLoading, setIsLoading] = React.useState(true);
+
+  const isTransitioning = isPlaceholderData && isFetching;
+
+  const listings = data?.listings || [];
+  const pagination: ListingPagination = data?.pagination || {
+    page: currentPage,
+    limit: 12,
+    total: listings.length,
+    totalPages: 1,
+  };
 
   // Compute active non-default filter count
   const activeFilterCount = React.useMemo(() => {
@@ -97,99 +108,6 @@ export function ListingsPageContent() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  // Fetch listings from backend
-  React.useEffect(() => {
-    let isMounted = true;
-
-    async function fetchListings() {
-      await Promise.resolve();
-      if (!isMounted) return;
-      setIsLoading(true);
-
-      try {
-        const apiUrl = API_URL;
-        const queryParams = new URLSearchParams();
-
-        queryParams.set("page", String(currentPage));
-        queryParams.set("limit", "12");
-        queryParams.set("sort", filters.sort || "newest");
-
-        // If search or category query exists
-        if (filters.search) {
-          queryParams.set("search", filters.search);
-        }
-        if (filters.category) {
-          queryParams.set("category", filters.category);
-        }
-
-        if (filters.condition) {
-          queryParams.set("condition", filters.condition);
-        }
-
-        if (filters.minPrice && !isNaN(Number(filters.minPrice))) {
-          queryParams.set("minPrice", filters.minPrice);
-        }
-
-        if (filters.maxPrice && !isNaN(Number(filters.maxPrice))) {
-          queryParams.set("maxPrice", filters.maxPrice);
-        }
-
-        const res = await fetch(`${apiUrl}/api/listings?${queryParams.toString()}`, {
-          credentials: "include",
-          headers: {
-            Accept: "application/json",
-          },
-        });
-
-        if (!res.ok) {
-          throw new Error(`Failed to load listings (${res.status})`);
-        }
-
-        const data: GetListingsResponse = await res.json();
-        if (isMounted) {
-          setListings(data.listings || []);
-          setPagination(
-            data.pagination || {
-              page: currentPage,
-              limit: 12,
-              total: data.listings ? data.listings.length : 0,
-              totalPages: 1,
-            }
-          );
-        }
-      } catch (err: unknown) {
-        if (isMounted) {
-          console.warn("Could not fetch marketplace listings:", err);
-          setListings([]);
-          setPagination({
-            page: currentPage,
-            limit: 12,
-            total: 0,
-            totalPages: 1,
-          });
-        }
-      } finally {
-        if (isMounted) {
-          setIsLoading(false);
-        }
-      }
-    }
-
-    fetchListings();
-
-    return () => {
-      isMounted = false;
-    };
-  }, [
-    currentPage,
-    filters.sort,
-    filters.search,
-    filters.category,
-    filters.condition,
-    filters.minPrice,
-    filters.maxPrice,
-  ]);
-
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 w-full overflow-x-hidden">
       {/* Campus Status Banner */}
@@ -225,6 +143,7 @@ export function ListingsPageContent() {
           <MarketplaceGrid
             listings={listings}
             isLoading={isLoading}
+            isUpdating={isTransitioning}
             layout={layout}
             onResetFilters={handleResetFilters}
             hasActiveFilters={activeFilterCount > 0}
@@ -233,10 +152,11 @@ export function ListingsPageContent() {
           {/* Pagination Controls */}
           {!isLoading && pagination.totalPages > 1 && (
             <MarketplacePagination
-              currentPage={pagination.page}
+              currentPage={currentPage}
               totalPages={pagination.totalPages}
               totalItems={pagination.total}
               currentCount={listings.length}
+              isLoading={isTransitioning}
               onPageChange={handlePageChange}
             />
           )}

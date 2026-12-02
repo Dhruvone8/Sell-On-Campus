@@ -9,6 +9,7 @@ import { PackageSearch, PlusCircle, RotateCcw } from "lucide-react";
 export interface MarketplaceGridProps {
   listings: Listing[];
   isLoading: boolean;
+  isUpdating?: boolean;
   layout: "grid" | "list";
   onResetFilters: () => void;
   hasActiveFilters: boolean;
@@ -17,6 +18,7 @@ export interface MarketplaceGridProps {
 export function MarketplaceGrid({
   listings,
   isLoading,
+  isUpdating = false,
   layout,
   onResetFilters,
   hasActiveFilters,
@@ -80,21 +82,37 @@ export function MarketplaceGrid({
   }
 
   return (
-    <div
-      className={
-        layout === "grid"
-          ? "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5"
-          : "flex flex-col gap-4"
-      }
-    >
-      {listings.map((item) => (
-        <ListingCard
-          key={item.id}
-          listing={item}
-          aspectRatio="square"
-          layout={layout}
-        />
-      ))}
+    <div className="relative">
+      {isUpdating && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="mb-3 flex items-center gap-2 rounded-lg border border-brand-500/20 bg-brand-50/70 px-3 py-2 text-xs font-medium text-brand-700 dark:bg-brand-950/30 dark:text-brand-300"
+        >
+          <span className="h-2 w-2 animate-pulse rounded-full bg-brand-500" />
+          <span>Updating results for your selected filters...</span>
+        </div>
+      )}
+      <div
+        className={
+          layout === "grid"
+            ? `grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 transition-opacity duration-200 ${
+                isUpdating ? "opacity-60 pointer-events-none" : ""
+              }`
+            : `flex flex-col gap-4 transition-opacity duration-200 ${
+                isUpdating ? "opacity-60 pointer-events-none" : ""
+              }`
+        }
+      >
+        {listings.map((item) => (
+          <ListingCard
+            key={item.id}
+            listing={item}
+            aspectRatio="square"
+            layout={layout}
+          />
+        ))}
+      </div>
     </div>
   );
 }

@@ -3,7 +3,6 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Listing, ListingStatus, UserProfile } from "@/lib/types";
 import { useAuth } from "@/lib/auth-context";
 import { ProfileHeader } from "@/components/profile/profile-header";
 import { AccountSettings } from "@/components/profile/account-settings";
@@ -18,7 +17,8 @@ import {
   Tag,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { API_URL } from "@/lib/constants";
+import { useMyProfile } from "@/lib/queries/user.queries";
+import { useMyListings } from "@/lib/queries/listings.queries";
 
 type ProfileTab = "LISTINGS" | "SETTINGS";
 type ListingFilter = "ALL" | "ACTIVE" | "RESERVED" | "SOLD";
@@ -27,88 +27,30 @@ export default function ProfilePage() {
   const router = useRouter();
   const { isAuthenticated, isLoading: isAuthLoading } = useAuth();
 
-  const [user, setUser] = React.useState<UserProfile | null>(null);
-  const [listings, setListings] = React.useState<Listing[]>([]);
-  const [isLoadingData, setIsLoadingData] = React.useState(true);
-  const [error, setError] = React.useState<string | null>(null);
+  const shouldFetch = !isAuthLoading && isAuthenticated;
+  const {
+    data: user = null,
+    isPending: isUserPending,
+    error: userError,
+  } = useMyProfile(shouldFetch);
+  const {
+    data: listings = [],
+    isPending: isListingsPending,
+    isError: isListingsError,
+    error: listingsError,
+    refetch: refetchListings,
+  } = useMyListings(50, shouldFetch);
+
+  const isLoadingData = isAuthenticated && isUserPending && !user;
+  const error = userError ? userError.message : null;
 
   const [activeTab, setActiveTab] = React.useState<ProfileTab>("LISTINGS");
   const [listingFilter, setListingFilter] = React.useState<ListingFilter>("ALL");
   const [recentlyChangedId, setRecentlyChangedId] = React.useState<string | null>(null);
 
-  // Fetch real user profile and user listings
-  const loadProfileData = React.useCallback(async () => {
-    try {
-      setError(null);
-      const apiUrl = API_URL;
-
-      // 1. Fetch user profile
-      const userRes = await fetch(`${apiUrl}/api/users/me`, {
-        method: "GET",
-        credentials: "include",
-      });
-
-      if (!userRes.ok) {
-        if (userRes.status === 401) {
-          setError("You must be logged in to access your profile.");
-          return;
-        }
-        throw new Error("Failed to load user profile");
-      }
-
-      const userData = await userRes.json();
-      setUser(userData.user);
-
-      // 2. Fetch user's listings
-      const listingsRes = await fetch(`${apiUrl}/api/listings/me?limit=50`, {
-        method: "GET",
-        credentials: "include",
-      });
-
-      if (listingsRes.ok) {
-        const listingsData = await listingsRes.json();
-        setListings(Array.isArray(listingsData.listings) ? listingsData.listings : []);
-      }
-    } catch (err: unknown) {
-      const errMsg = err instanceof Error ? err.message : "Error loading profile";
-      setError(errMsg);
-    } finally {
-      setIsLoadingData(false);
-    }
-  }, []);
-
-  React.useEffect(() => {
-    let isMounted = true;
-
-    async function init() {
-      await Promise.resolve();
-      if (!isMounted) return;
-
-      if (!isAuthLoading) {
-        if (isAuthenticated) {
-          setIsLoadingData(true);
-          await loadProfileData();
-        } else {
-          setIsLoadingData(false);
-        }
-      }
-    }
-
-    init();
-
-    return () => {
-      isMounted = false;
-    };
-  }, [isAuthLoading, isAuthenticated, loadProfileData]);
-
-  // Handle live status toggle for listings
-  const handleStatusChange = (listingId: string, newStatus: ListingStatus) => {
+  // Highlight stamp animation when owner changes status
+  const handleStatusChange = (listingId: string) => {
     setRecentlyChangedId(listingId);
-    setListings((prev) =>
-      prev.map((item) =>
-        item.id === listingId ? { ...item, status: newStatus } : item
-      )
-    );
   };
 
   // Filtered listings
@@ -197,6 +139,8 @@ export default function ProfilePage() {
             totalListings={counts.ALL}
             activeListings={counts.ACTIVE}
             soldListings={counts.SOLD}
+            isListingsLoading={isListingsPending}
+            isListingsError={isListingsError}
             onEditClick={() => setActiveTab("SETTINGS")}
           />
         )}
@@ -215,7 +159,11 @@ export default function ProfilePage() {
               )}
             >
               <Package className="w-4 h-4" />
-              <span>My Listings ({counts.ALL})</span>
+              <span>
+                {isListingsPending || isListingsError
+                  ? "My Listings"
+                  : `My Listings (${counts.ALL})`}
+              </span>
             </button>
 
             <button
@@ -259,9 +207,11 @@ export default function ProfilePage() {
                       )}
                     >
                       <span>{tab.label}</span>
-                      <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-white/20 text-inherit">
-                        {counts[tab.id]}
-                      </span>
+                      {!isListingsPending && !isListingsError && (
+                        <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-white/20 text-inherit">
+                          {counts[tab.id]}
+                        </span>
+                      )}
                     </button>
                   ))}
                 </div>
@@ -276,7 +226,35 @@ export default function ProfilePage() {
               </div>
 
               {/* Items Stream */}
-              {filteredListings.length > 0 ? (
+              {isListingsPending ? (
+                <div className="bg-white rounded-3xl border border-charcoal-200/80 p-10 text-center space-y-3">
+                  <Loader2 className="w-6 h-6 animate-spin text-brand-500 mx-auto" />
+                  <p className="text-sm font-semibold text-charcoal-700 font-jakarta">
+                    Loading your listings...
+                  </p>
+                </div>
+              ) : isListingsError ? (
+                <div className="bg-white rounded-3xl border border-red-200/80 p-10 text-center space-y-3">
+                  <div className="w-12 h-12 rounded-2xl bg-red-50 flex items-center justify-center mx-auto text-red-500">
+                    <AlertCircle className="w-6 h-6" />
+                  </div>
+                  <h3 className="text-base font-bold text-charcoal-900 font-jakarta">
+                    Failed to load your listings
+                  </h3>
+                  <p className="text-xs text-charcoal-500 max-w-sm mx-auto">
+                    {listingsError instanceof Error
+                      ? listingsError.message
+                      : "We couldn't load your listings right now. Please try again."}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void refetchListings()}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold text-white bg-brand-500 hover:bg-brand-600 transition-colors cursor-pointer"
+                  >
+                    Try Again
+                  </button>
+                </div>
+              ) : filteredListings.length > 0 ? (
                 <div className="space-y-4">
                   {filteredListings.map((listing) => (
                     <MyListingCard
@@ -321,10 +299,7 @@ export default function ProfilePage() {
 
           {/* Tab 2: Account & Security */}
           {activeTab === "SETTINGS" && user && (
-            <AccountSettings
-              user={user}
-              onProfileUpdated={(updated) => setUser(updated)}
-            />
+            <AccountSettings user={user} />
           )}
         </div>
       </div>

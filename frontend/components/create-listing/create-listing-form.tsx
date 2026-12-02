@@ -8,11 +8,13 @@ import { ConditionSelector } from "./condition-selector";
 import { CategorySelector } from "./category-selector";
 import { Loader2, PlusCircle, ShieldCheck, ChevronDown, ChevronUp, Check, AlertCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { API_URL } from "@/lib/constants";
+import { ApiError } from "@/lib/query-client";
+import { useCreateListingMutation } from "@/lib/queries/listings.queries";
 import toast from "react-hot-toast";
 
 export function CreateListingForm() {
   const router = useRouter();
+  const createListingMutation = useCreateListingMutation();
 
   // Form Fields
   const [title, setTitle] = React.useState("");
@@ -96,7 +98,6 @@ export function CreateListingForm() {
 
     try {
       setIsSubmitting(true);
-      const apiUrl = API_URL;
 
       const formData = new FormData();
       formData.append("title", title.trim());
@@ -114,24 +115,7 @@ export function CreateListingForm() {
         formData.append("images", file);
       });
 
-      const res = await fetch(`${apiUrl}/api/listings`, {
-        method: "POST",
-        credentials: "include",
-        body: formData,
-      });
-
-      if (!res.ok) {
-        if (res.status === 401) {
-          router.push(`/login?redirect=/listings/create`);
-          return;
-        }
-        const errorData = await res.json().catch(() => ({}));
-        throw new Error(
-          errorData.message || `Failed to create listing (${res.status})`
-        );
-      }
-
-      const data = await res.json();
+      const data = await createListingMutation.mutateAsync(formData);
       const listingId = data.listing?.id;
 
       setIsSuccess(true);
@@ -143,6 +127,10 @@ export function CreateListingForm() {
         router.push("/listings");
       }
     } catch (err: unknown) {
+      if (err instanceof ApiError && err.status === 401) {
+        router.push(`/login?redirect=/listings/create`);
+        return;
+      }
       const msg = err instanceof Error ? err.message : "Error creating listing";
       toast.error(msg);
       setErrorMessage(msg);

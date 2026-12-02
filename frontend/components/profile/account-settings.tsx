@@ -21,8 +21,8 @@ import {
   Trash2,
   SlidersHorizontal,
 } from "lucide-react";
-import { API_URL } from "@/lib/constants";
 import { getInitials } from "@/lib/utils";
+import { useUpdateProfileMutation } from "@/lib/queries/user.queries";
 import { AvatarCropModal } from "./avatar-crop-modal";
 import toast from "react-hot-toast";
 
@@ -37,6 +37,7 @@ export interface AccountSettingsProps {
 
 export function AccountSettings({ user, onProfileUpdated }: AccountSettingsProps) {
   const { logout, checkAuth } = useAuth();
+  const updateProfileMutation = useUpdateProfileMutation();
 
   // Form State
   const [name, setName] = React.useState(user.name || "");
@@ -143,7 +144,6 @@ export function AccountSettings({ user, onProfileUpdated }: AccountSettingsProps
 
     try {
       setIsSaving(true);
-      const apiUrl = API_URL;
 
       const formData = new FormData();
       formData.append("name", name.trim());
@@ -156,17 +156,7 @@ export function AccountSettings({ user, onProfileUpdated }: AccountSettingsProps
         formData.append("removeProfileImage", "true");
       }
 
-      const res = await fetch(`${apiUrl}/api/users/me`, {
-        method: "PATCH",
-        credentials: "include",
-        body: formData,
-      });
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        throw new Error(data.message || "Failed to update profile");
-      }
+      const data = await updateProfileMutation.mutateAsync(formData);
 
       if (photoRevisionRef.current === submittedPhotoRevision) {
         setCroppedFile(null);

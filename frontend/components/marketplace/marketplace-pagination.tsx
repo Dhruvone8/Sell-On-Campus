@@ -8,6 +8,7 @@ export interface MarketplacePaginationProps {
   totalPages: number;
   totalItems: number;
   currentCount: number;
+  isLoading?: boolean;
   onPageChange: (page: number) => void;
 }
 
@@ -16,6 +17,7 @@ export function MarketplacePagination({
   totalPages,
   totalItems,
   currentCount,
+  isLoading = false,
   onPageChange,
 }: MarketplacePaginationProps) {
   if (totalPages <= 1 && totalItems <= currentCount) {
@@ -41,7 +43,7 @@ export function MarketplacePagination({
       <div className="flex flex-wrap items-center justify-center gap-1 sm:gap-1.5 max-w-full px-2">
         <button
           type="button"
-          disabled={currentPage <= 1}
+          disabled={isLoading || currentPage <= 1}
           onClick={() => onPageChange(currentPage - 1)}
           aria-label="Previous page"
           className="p-1.5 sm:p-2 rounded-xl bg-white border border-charcoal-200/80 text-charcoal-700 hover:bg-charcoal-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
@@ -74,6 +76,7 @@ export function MarketplacePagination({
             <button
               key={page}
               type="button"
+              disabled={isLoading}
               onClick={() => onPageChange(page)}
               className={`w-8 h-8 sm:w-9 sm:h-9 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                 isActive
@@ -88,7 +91,7 @@ export function MarketplacePagination({
 
         <button
           type="button"
-          disabled={currentPage >= totalPages}
+          disabled={isLoading || currentPage >= totalPages}
           onClick={() => onPageChange(currentPage + 1)}
           aria-label="Next page"
           className="p-1.5 sm:p-2 rounded-xl bg-white border border-charcoal-200/80 text-charcoal-700 hover:bg-charcoal-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"

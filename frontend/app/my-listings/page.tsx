@@ -3,7 +3,6 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Listing, ListingStatus } from "@/lib/types";
 import { useAuth } from "@/lib/auth-context";
 import { MyListingCard } from "@/components/my-listings/my-listing-card";
 import {
@@ -16,7 +15,7 @@ import {
   Tag,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { API_URL } from "@/lib/constants";
+import { useMyListings, useDeleteListingMutation } from "@/lib/queries/listings.queries";
 
 type TabFilter = "ALL" | "ACTIVE" | "RESERVED" | "SOLD";
 
@@ -24,93 +23,29 @@ export default function MyListingsPage() {
   const router = useRouter();
   const { isAuthenticated, isLoading: isAuthLoading } = useAuth();
 
-  const [listings, setListings] = React.useState<Listing[]>([]);
-  const [isLoadingListings, setIsLoadingListings] = React.useState(true);
-  const [fetchError, setFetchError] = React.useState<string | null>(null);
+  const {
+    data: listings = [],
+    isPending: isQueryPending,
+    error: queryError,
+  } = useMyListings(50, !isAuthLoading && isAuthenticated);
+
+  const deleteListingMutation = useDeleteListingMutation();
+
+  const isLoadingListings = isAuthenticated && isQueryPending;
+  const fetchError = queryError ? queryError.message : null;
 
   const [activeTab, setActiveTab] = React.useState<TabFilter>("ALL");
   const [searchQuery, setSearchQuery] = React.useState("");
   const [recentlyChangedId, setRecentlyChangedId] = React.useState<string | null>(null);
 
-  // Fetch student's listings from backend
-  const fetchMyListings = React.useCallback(async () => {
-    try {
-      setFetchError(null);
-      const apiUrl = API_URL;
-
-      const res = await fetch(`${apiUrl}/api/listings/me?limit=50`, {
-        method: "GET",
-        credentials: "include",
-      });
-
-      if (res.status === 401) {
-        setFetchError("You must be logged in to view your listings.");
-        return;
-      }
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        throw new Error(data.message || "Failed to load listings");
-      }
-
-      setListings(Array.isArray(data.listings) ? data.listings : []);
-    } catch (err: unknown) {
-      const errMsg = err instanceof Error ? err.message : "Error loading listings";
-      setFetchError(errMsg);
-    } finally {
-      setIsLoadingListings(false);
-    }
-  }, []);
-
-  React.useEffect(() => {
-    let isMounted = true;
-
-    async function init() {
-      await Promise.resolve();
-      if (!isMounted) return;
-
-      if (!isAuthLoading) {
-        if (isAuthenticated) {
-          setIsLoadingListings(true);
-          await fetchMyListings();
-        } else {
-          setIsLoadingListings(false);
-        }
-      }
-    }
-
-    init();
-
-    return () => {
-      isMounted = false;
-    };
-  }, [isAuthLoading, isAuthenticated, fetchMyListings]);
-
-  // Handle live status update in local state
-  const handleStatusChange = (listingId: string, newStatus: ListingStatus) => {
+  // Highlight stamp animation when owner changes status
+  const handleStatusChange = (listingId: string) => {
     setRecentlyChangedId(listingId);
-    setListings((prev) =>
-      prev.map((item) =>
-        item.id === listingId ? { ...item, status: newStatus } : item
-      )
-    );
   };
 
   // Handle listing deletion
   const handleDeleteListing = async (listingId: string) => {
-    const apiUrl = API_URL;
-    const res = await fetch(`${apiUrl}/api/listings/${listingId}`, {
-      method: "DELETE",
-      credentials: "include",
-    });
-
-    if (!res.ok) {
-      const errorData = await res.json().catch(() => ({}));
-      throw new Error(errorData.message || "Failed to delete listing");
-    }
-
-    setListings((prev) => prev.filter((item) => item.id !== listingId));
+    await deleteListingMutation.mutateAsync(listingId);
   };
 
   // Filter listings

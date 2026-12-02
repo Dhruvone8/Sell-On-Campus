@@ -4,7 +4,7 @@ import * as React from "react";
 import { ListingStatus } from "@/lib/types";
 import { Loader2, CheckCircle2, Bookmark, Check, ChevronDown, Lock } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { API_URL } from "@/lib/constants";
+import { useUpdateListingStatusMutation } from "@/lib/queries/listings.queries";
 import toast from "react-hot-toast";
 
 export interface StatusChangerProps {
@@ -56,10 +56,11 @@ export function StatusChanger({
   align = "right",
 }: StatusChangerProps) {
   const [isOpen, setIsOpen] = React.useState(false);
-  const [isUpdating, setIsUpdating] = React.useState(false);
   const [updatingStatus, setUpdatingStatus] = React.useState<ListingStatus | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const dropdownRef = React.useRef<HTMLDivElement>(null);
+  const updateStatusMutation = useUpdateListingStatusMutation();
+  const isUpdating = updateStatusMutation.isPending;
 
   // Close on outside click
   React.useEffect(() => {
@@ -124,25 +125,9 @@ export function StatusChanger({
     if (newStatus === currentStatus || isUpdating) return;
 
     try {
-      setIsUpdating(true);
       setUpdatingStatus(newStatus);
       setError(null);
-      const apiUrl = API_URL;
-
-      const res = await fetch(`${apiUrl}/api/listings/${listingId}/status`, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        credentials: "include",
-        body: JSON.stringify({ status: newStatus }),
-      });
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        throw new Error(data.message || "Failed to update status");
-      }
+      await updateStatusMutation.mutateAsync({ listingId, status: newStatus });
 
       toast.success(`Listing status updated to ${newStatus.toLowerCase()}`);
       onStatusChange?.(newStatus);
@@ -152,7 +137,6 @@ export function StatusChanger({
       toast.error(errMsg);
       setError(errMsg);
     } finally {
-      setIsUpdating(false);
       setUpdatingStatus(null);
     }
   };

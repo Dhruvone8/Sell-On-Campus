@@ -45,7 +45,12 @@ export const useAuthStore = create<AuthState & AuthActions>()(
           "auth/bumpSessionGeneration"
         ),
 
-      reset: () => set(initialState, false, "auth/reset"),
+      reset: () =>
+        set(
+          (s) => ({ ...initialState, sessionGeneration: s.sessionGeneration }),
+          false,
+          "auth/reset"
+        ),
     }),
     { name: "AuthStore" }
   )
