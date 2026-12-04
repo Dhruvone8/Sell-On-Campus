@@ -62,6 +62,7 @@ async function getInitialListingsFeed(
     const res = await fetch(`${API_URL}/api/listings?${query.toString()}`, {
       next: { revalidate: 60 },
       headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(3000),
     });
     if (!res.ok) return undefined;
     return (await res.json()) as GetListingsResponse;

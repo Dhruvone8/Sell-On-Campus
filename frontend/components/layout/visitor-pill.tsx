@@ -40,21 +40,23 @@ export function VisitorPill() {
   const [visitorCount, setVisitorCount] = React.useState<number | null>(null);
 
   React.useEffect(() => {
-    let isMounted = true;
-    const visitorId = getOrCreateVisitorId();
-    const isSessionRecorded = hasRecordedSession();
+    const controller = new AbortController();
 
     async function recordOrFetchVisit() {
+      const visitorId = getOrCreateVisitorId();
+      const isSessionRecorded = hasRecordedSession();
+
       try {
         if (!isSessionRecorded && visitorId) {
           const res = await fetch(`${API_URL}/api/stats/visit`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ visitorId }),
+            signal: controller.signal,
           });
           if (res.ok) {
             const data = await res.json();
-            if (isMounted && typeof data.totalVisitors === "number") {
+            if (!controller.signal.aborted && typeof data.totalVisitors === "number") {
               setVisitorCount(data.totalVisitors);
               markSessionRecorded();
               return;
@@ -63,22 +65,24 @@ export function VisitorPill() {
         }
 
         // Otherwise fetch the latest count (GET-only count path)
-        const res = await fetch(`${API_URL}/api/stats/visitors`);
+        const res = await fetch(`${API_URL}/api/stats/visitors`, {
+          signal: controller.signal,
+        });
         if (res.ok) {
           const data = await res.json();
-          if (isMounted && typeof data.totalVisitors === "number") {
+          if (!controller.signal.aborted && typeof data.totalVisitors === "number") {
             setVisitorCount(data.totalVisitors);
           }
         }
-      } catch (err) {
-        console.error("[VisitorPill] Failed to record or fetch visitor count:", err);
+      } catch {
+        // Non-critical analytics widget: fail silently if the API is unreachable or aborted
       }
     }
 
-    recordOrFetchVisit();
+    void recordOrFetchVisit();
 
     return () => {
-      isMounted = false;
+      controller.abort();
     };
   }, []);
 

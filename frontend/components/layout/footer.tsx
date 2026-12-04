@@ -20,7 +20,7 @@ function GitHubIcon({ className }: { className?: string }) {
 
 export function Footer() {
   return (
-    <footer className="w-full bg-white border-t border-charcoal-200/80 py-8 mt-auto">
+    <footer className="w-full bg-white border-t border-charcoal-200/80 pt-8 pb-24 md:py-8 mt-auto">
       <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10">
         <div className="flex flex-col md:flex-row items-center justify-between gap-4 sm:gap-6 text-charcoal-600">
           {/* Brand & Copyright */}

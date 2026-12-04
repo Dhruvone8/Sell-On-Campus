@@ -100,7 +100,7 @@ export function PushOnboardingModal() {
   }
 
   return (
-    <div className="fixed bottom-20 left-4 right-4 sm:left-auto sm:right-6 sm:bottom-6 sm:w-96 z-50 animate-in fade-in slide-in-from-bottom-5 duration-300">
+    <div className="fixed bottom-24 left-4 right-4 sm:left-auto sm:right-6 sm:bottom-6 sm:w-96 z-50 animate-in fade-in slide-in-from-bottom-5 duration-300">
       <div className="relative bg-white border border-charcoal-200/90 shadow-2xl rounded-2xl p-4 sm:p-5">
         <button
           type="button"

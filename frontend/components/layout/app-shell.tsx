@@ -63,7 +63,12 @@ export function AppShell({ children }: AppShellProps) {
               }}
             />
             <Navbar />
-            <main className={cn("flex-1 pt-16", isMessageView ? "pb-0" : "pb-20 md:pb-0")}>
+            <main
+              className={cn(
+                "flex-1 pt-16",
+                !isMessageView && hideFooter ? "pb-24 md:pb-0" : "pb-0"
+              )}
+            >
               {children}
             </main>
             {!hideFooter && <Footer />}

@@ -20,6 +20,7 @@ async function getInitialRecentListings(): Promise<Listing[] | undefined> {
     const res = await fetch(`${API_URL}/api/listings?limit=8&sort=newest`, {
       next: { revalidate: 300 },
       headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(3000),
     });
     if (!res.ok) return undefined;
     const data = (await res.json()) as GetListingsResponse;
