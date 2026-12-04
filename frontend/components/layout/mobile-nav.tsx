@@ -68,15 +68,10 @@ export function MobileNav() {
   return (
     <nav
       aria-label="Mobile navigation"
-      className="md:hidden fixed inset-x-0 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-30 flex justify-center px-4 pointer-events-none"
+      className="md:hidden fixed inset-x-0 bottom-[max(0.875rem,env(safe-area-inset-bottom))] z-30 flex justify-center px-4 pointer-events-none"
     >
-      <div className="relative overflow-hidden pointer-events-auto w-full max-w-[356px] rounded-full bg-white/45 backdrop-blur-2xl backdrop-saturate-[1.8] border border-white/75 ring-1 ring-charcoal-900/[0.08] shadow-[inset_0_1.5px_1px_rgba(255,255,255,0.95),inset_0_-1px_2px_rgba(15,19,28,0.06),0_14px_34px_-8px_rgba(15,19,28,0.22),0_4px_12px_-2px_rgba(15,19,28,0.08)] p-1.5">
-        {/* Specular top liquid sheen */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-3 top-0.5 h-1/2 rounded-full bg-gradient-to-b from-white/55 to-transparent"
-        />
-        <div className="relative flex items-center justify-between gap-1">
+      <div className="pointer-events-auto w-full max-w-[336px] rounded-full bg-white/78 backdrop-blur-2xl backdrop-saturate-[1.6] border border-white/85 ring-1 ring-charcoal-900/[0.06] shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_10px_28px_-6px_rgba(15,19,28,0.16),0_2px_8px_-2px_rgba(15,19,28,0.06)] px-2 py-1.5">
+        <div className="flex items-center justify-between gap-1">
           {navItems.map((item) => {
             const Icon = item.icon;
 
@@ -91,8 +86,8 @@ export function MobileNav() {
                 >
                   <div
                     className={cn(
-                      "flex h-10 w-10 items-center justify-center rounded-full bg-brand-500/90 backdrop-blur-md text-white ring-1 ring-white/45 shadow-[inset_0_1.5px_1px_rgba(255,255,255,0.45),0_6px_18px_-2px_rgba(249,90,30,0.45)] transition-all duration-150 group-active:scale-90 group-hover:bg-brand-600",
-                      item.isActive && "ring-2 ring-brand-200 bg-brand-600"
+                      "flex h-10 w-10 items-center justify-center rounded-full bg-brand-500 text-white shadow-[0_4px_12px_rgba(249,90,30,0.34)] transition-transform duration-150 group-active:scale-90 group-hover:bg-brand-600",
+                      item.isActive && "bg-brand-600 scale-95"
                     )}
                   >
                     <Icon className="h-5 w-5 stroke-[2.5]" />
@@ -113,10 +108,10 @@ export function MobileNav() {
                 }
                 aria-current={item.isActive ? "page" : undefined}
                 className={cn(
-                  "relative flex flex-col items-center justify-center h-11 flex-1 rounded-full transition-all duration-150 active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500",
+                  "relative flex items-center justify-center h-11 flex-1 rounded-full transition-all duration-150 active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500",
                   item.isActive
-                    ? "bg-white/65 text-brand-600 ring-1 ring-white/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_2px_8px_-2px_rgba(15,19,28,0.12)]"
-                    : "text-charcoal-700/90 hover:text-charcoal-950 hover:bg-white/35"
+                    ? "bg-brand-500/[0.11] text-brand-600"
+                    : "text-charcoal-700 hover:text-charcoal-950 hover:bg-charcoal-900/[0.04]"
                 )}
               >
                 <div className="relative flex items-center justify-center">
@@ -128,15 +123,15 @@ export function MobileNav() {
                       className={cn(
                         "h-6 w-6 text-[10px] transition-all",
                         item.isActive
-                          ? "ring-2 ring-brand-500 ring-offset-1 ring-offset-white"
-                          : "ring-1 ring-charcoal-300"
+                          ? "ring-2 ring-brand-500"
+                          : "ring-1 ring-charcoal-900/10"
                       )}
                     />
                   ) : (
                     <Icon
                       className={cn(
                         "h-5 w-5 transition-transform",
-                        item.isActive && "stroke-[2.4]"
+                        item.isActive ? "stroke-[2.3]" : "stroke-[1.9]"
                       )}
                     />
                   )}
@@ -148,12 +143,6 @@ export function MobileNav() {
                   )}
                 </div>
 
-                {item.isActive && (
-                  <span
-                    aria-hidden="true"
-                    className="mt-0.5 h-1 w-1 rounded-full bg-brand-500"
-                  />
-                )}
                 <span className="sr-only">{item.label}</span>
               </Link>
             );
