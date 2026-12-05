@@ -3,35 +3,62 @@
 import * as React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { motion, useReducedMotion } from "framer-motion";
 import { Home, ShoppingBag, Plus, MessageSquare, User } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { useInboxStore } from "@/lib/stores/inbox.store";
 import { Avatar } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
 
+const PILL_SPRING = {
+  type: "spring",
+  stiffness: 500,
+  damping: 38,
+  mass: 0.8,
+} as const;
+
 export function MobileNav() {
   const pathname = usePathname();
+  const shouldReduceMotion = useReducedMotion();
   const { user, isAuthenticated } = useAuth();
   const unreadMessagesCount = useInboxStore((s) => s.unreadMessagesCount);
   const selectedConversationId = useInboxStore((s) => s.selectedConversationId);
+
+  const [pendingNav, setPendingNav] = React.useState<{
+    href: string;
+    fromPathname: string;
+  } | null>(null);
+
+  React.useEffect(() => {
+    if (!pendingNav) return;
+    const timer = window.setTimeout(() => {
+      setPendingNav(null);
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [pendingNav]);
 
   // When a 1-on-1 conversation is open on mobile, hide the global floating tab bar
   if (pathname.startsWith("/conversations") && selectedConversationId) {
     return null;
   }
 
+  const effectivePath =
+    pendingNav && pendingNav.fromPathname === pathname
+      ? pendingNav.href
+      : pathname;
+
   const isBrowseActive =
-    pathname === "/listings" ||
-    (pathname.startsWith("/listings/") &&
-      pathname !== "/listings/create" &&
-      !pathname.endsWith("/edit"));
+    effectivePath === "/listings" ||
+    (effectivePath.startsWith("/listings/") &&
+      effectivePath !== "/listings/create" &&
+      !effectivePath.endsWith("/edit"));
 
   const navItems = [
     {
       label: "Home",
       href: "/",
       icon: Home,
-      isActive: pathname === "/",
+      isActive: effectivePath === "/",
     },
     {
       label: "Browse",
@@ -44,14 +71,14 @@ export function MobileNav() {
       href: "/listings/create",
       icon: Plus,
       isSpecial: true,
-      isActive: pathname === "/listings/create",
+      isActive: effectivePath === "/listings/create",
     },
     {
       label: "Messages",
       href: "/conversations",
       icon: MessageSquare,
       badge: unreadMessagesCount,
-      isActive: pathname.startsWith("/conversations"),
+      isActive: effectivePath.startsWith("/conversations"),
     },
     {
       label: "Account",
@@ -59,11 +86,22 @@ export function MobileNav() {
       icon: User,
       isAccount: true,
       isActive:
-        pathname === "/profile" ||
-        pathname === "/login" ||
-        pathname === "/register",
+        effectivePath === "/profile" ||
+        effectivePath === "/login" ||
+        effectivePath === "/register",
     },
   ];
+
+  // Show sliding pill for regular tabs (hide on center Sell CTA and secondary pages)
+  const activeSlot = navItems.findIndex(
+    (item) => item.isActive && !item.isSpecial
+  );
+
+  const handleTabTap = (href: string) => {
+    if (href !== pathname) {
+      setPendingNav({ href, fromPathname: pathname });
+    }
+  };
 
   return (
     <nav
@@ -71,7 +109,30 @@ export function MobileNav() {
       className="md:hidden fixed inset-x-0 bottom-[max(0.875rem,env(safe-area-inset-bottom))] z-30 flex justify-center px-4 pointer-events-none"
     >
       <div className="pointer-events-auto w-full max-w-[336px] rounded-full bg-white/78 backdrop-blur-2xl backdrop-saturate-[1.6] border border-white/85 ring-1 ring-charcoal-900/[0.06] shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_10px_28px_-6px_rgba(15,19,28,0.16),0_2px_8px_-2px_rgba(15,19,28,0.06)] px-2 py-1.5">
-        <div className="flex items-center justify-between gap-1">
+        <div className="relative grid grid-cols-5 items-center">
+          {/* GPU-composited sliding active pill (translateX only, zero layout thrash) */}
+          <motion.div
+            aria-hidden="true"
+            initial={false}
+            animate={{
+              x: `${Math.max(activeSlot, 0) * 100}%`,
+              opacity: activeSlot >= 0 ? 1 : 0,
+              scale: activeSlot >= 0 ? 1 : 0.88,
+            }}
+            transition={
+              shouldReduceMotion
+                ? { duration: 0.1 }
+                : {
+                    x: PILL_SPRING,
+                    opacity: { duration: 0.15 },
+                    scale: { duration: 0.18 },
+                  }
+            }
+            className="pointer-events-none absolute inset-y-0 left-0 z-0 w-1/5 px-0.5 will-change-transform"
+          >
+            <div className="h-full w-full rounded-full bg-brand-500/[0.11]" />
+          </motion.div>
+
           {navItems.map((item) => {
             const Icon = item.icon;
 
@@ -80,9 +141,10 @@ export function MobileNav() {
                 <Link
                   key={item.label}
                   href={item.href}
+                  onClick={() => handleTabTap(item.href)}
                   aria-label="Sell an item"
                   aria-current={item.isActive ? "page" : undefined}
-                  className="flex items-center justify-center h-11 flex-1 rounded-full group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+                  className="relative z-10 flex items-center justify-center h-11 rounded-full group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
                 >
                   <div
                     className={cn(
@@ -101,6 +163,7 @@ export function MobileNav() {
               <Link
                 key={item.label}
                 href={item.href}
+                onClick={() => handleTabTap(item.href)}
                 aria-label={
                   item.badge && item.badge > 0
                     ? `${item.label} (${item.badge} unread)`
@@ -108,9 +171,9 @@ export function MobileNav() {
                 }
                 aria-current={item.isActive ? "page" : undefined}
                 className={cn(
-                  "relative flex items-center justify-center h-11 flex-1 rounded-full transition-all duration-150 active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500",
+                  "relative z-10 flex items-center justify-center h-11 rounded-full transition-[color,background-color,transform] duration-150 active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500",
                   item.isActive
-                    ? "bg-brand-500/[0.11] text-brand-600"
+                    ? "text-brand-600"
                     : "text-charcoal-700 hover:text-charcoal-950 hover:bg-charcoal-900/[0.04]"
                 )}
               >
