@@ -109,10 +109,10 @@ export async function sendWelcomeEmail(email: string, name: string, idempotencyK
 
     await sendEmail(email, subject, text, html, [
         {
-            filename: "logo.jpg",
+            filename: "logo.png",
             content: LOGO_IMAGE_BUFFER,
             contentId: "selloncampus-logo",
-            contentType: "image/jpeg",
+            contentType: "image/png",
         },
     ], idempotencyKey);
 }

@@ -2,6 +2,9 @@
  * Global application constants
  */
 
+const DEFAULT_BRAND_LOGO_URL =
+  "https://res.cloudinary.com/tiuyn5qd/image/upload/v1796752635/selloncampus-logo.png";
+
 export function optimizeCloudinaryUrl(url: string): string {
   if (!url || !url.includes("res.cloudinary.com")) {
     return url;
@@ -17,12 +20,11 @@ export function optimizeCloudinaryUrl(url: string): string {
   const versionOrFileMatch = remainder.match(/(v\d+\/.*|[^\/]+$)/);
   const path = versionOrFileMatch ? versionOrFileMatch[0] : remainder;
 
-  // Deliver modern auto format (WebP/AVIF) and best quality for razor-sharp clarity
-  return `${prefix}f_auto,q_auto:best/${path}`;
+  // Trim outer whitespace and deliver modern auto format at best quality
+  return `${prefix}e_trim:10,w_256,h_256,c_pad,b_white,f_auto,q_auto:best/${path}`;
 }
 
-const rawLogoUrl =
-  process.env.NEXT_PUBLIC_LOGO_URL || "";
+const rawLogoUrl = process.env.NEXT_PUBLIC_LOGO_URL || DEFAULT_BRAND_LOGO_URL;
 
 export const APP_LOGO_URL = optimizeCloudinaryUrl(rawLogoUrl);
 
@@ -36,14 +38,13 @@ export function getFaviconUrl(url: string, size?: number): string {
   const remainder = url.slice(uploadIndex + "/upload/".length);
   const versionOrFileMatch = remainder.match(/(v\d+\/.*|[^\/]+$)/);
   const path = versionOrFileMatch ? versionOrFileMatch[0] : remainder;
-  return `${prefix}w_${size},h_${size},c_fit/${path}`;
+  return `${prefix}e_trim:10,w_${size},h_${size},c_pad,b_white/${path}`;
 }
 
 const rawFaviconUrl =
-  process.env.NEXT_PUBLIC_FAVICON_URL ||
-  "https://res.cloudinary.com/tiuyn5qd/image/upload/v1790494828/logo-favicon.png";
+  process.env.NEXT_PUBLIC_FAVICON_URL || DEFAULT_BRAND_LOGO_URL;
 
-export const APP_FAVICON_URL = rawFaviconUrl;
+export const APP_FAVICON_URL = getFaviconUrl(rawFaviconUrl, 192);
 
 const rawApiUrl = process.env.NEXT_PUBLIC_API_URL?.trim().replace(/\/+$/, "");
 

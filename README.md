@@ -464,8 +464,8 @@ Ensure you have the following installed:
    NEXT_PUBLIC_API_URL=http://localhost:5000
    NEXT_PUBLIC_WS_URL=ws://localhost:5000
    NEXT_PUBLIC_SITE_URL=http://localhost:3000
-   NEXT_PUBLIC_LOGO_URL=https://res.cloudinary.com/tiuyn5qd/image/upload/v1790440326/logo.jpg
-   NEXT_PUBLIC_FAVICON_URL=https://res.cloudinary.com/tiuyn5qd/image/upload/v1790494828/logo-favicon.png
+   NEXT_PUBLIC_LOGO_URL=https://res.cloudinary.com/tiuyn5qd/image/upload/v1796752635/selloncampus-logo.png
+   NEXT_PUBLIC_FAVICON_URL=https://res.cloudinary.com/tiuyn5qd/image/upload/v1796752635/selloncampus-logo.png
    ```
 
 4. Start the Next.js development server:

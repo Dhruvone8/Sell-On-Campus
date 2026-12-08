@@ -17,8 +17,8 @@ self.addEventListener("push", (event) => {
         const title = payload.title || "SellOnCampus";
         const options = {
             body: payload.body || "You have a new update",
-            icon: payload.icon || "https://res.cloudinary.com/tiuyn5qd/image/upload/v1790494828/logo-favicon.png",
-            badge: payload.badge || "https://res.cloudinary.com/tiuyn5qd/image/upload/v1790494828/logo-favicon.png",
+            icon: payload.icon || "https://res.cloudinary.com/tiuyn5qd/image/upload/e_trim:10,w_192,h_192,c_pad,b_white/v1796752635/selloncampus-logo.png",
+            badge: payload.badge || "https://res.cloudinary.com/tiuyn5qd/image/upload/e_trim:10,w_192,h_192,c_pad,b_white/v1796752635/selloncampus-logo.png",
             tag: payload.tag || "general-notification",
             renotify: true,
             data: payload.data || { url: "/" },
