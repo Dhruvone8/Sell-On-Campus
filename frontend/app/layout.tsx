@@ -100,7 +100,7 @@ export const metadata: Metadata = {
     shortcut: APP_FAVICON_URL,
     apple: [
       {
-        url: getFaviconUrl(APP_FAVICON_URL, 180),
+        url: getFaviconUrl(APP_FAVICON_URL, 180, true),
         sizes: "180x180",
         type: "image/png",
       },

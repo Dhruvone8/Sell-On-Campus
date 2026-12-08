@@ -5,6 +5,9 @@
 const DEFAULT_BRAND_LOGO_URL =
   "https://res.cloudinary.com/tiuyn5qd/image/upload/v1796752635/selloncampus-logo.png";
 
+const DEFAULT_FAVICON_URL =
+  "https://res.cloudinary.com/tiuyn5qd/image/upload/v1796754161/selloncampus-favicon.png";
+
 export function optimizeCloudinaryUrl(url: string): string {
   if (!url || !url.includes("res.cloudinary.com")) {
     return url;
@@ -28,7 +31,7 @@ const rawLogoUrl = process.env.NEXT_PUBLIC_LOGO_URL || DEFAULT_BRAND_LOGO_URL;
 
 export const APP_LOGO_URL = optimizeCloudinaryUrl(rawLogoUrl);
 
-export function getFaviconUrl(url: string, size?: number): string {
+export function getFaviconUrl(url: string, size?: number, opaque = false): string {
   if (!url || !url.includes("res.cloudinary.com") || !size) {
     return url;
   }
@@ -39,11 +42,12 @@ export function getFaviconUrl(url: string, size?: number): string {
   const versionOrFileMatch = remainder.match(/(v\d+\/.*|[^\/]+$)/);
   const path = versionOrFileMatch ? versionOrFileMatch[0] : remainder;
   const innerSize = Math.max(16, Math.round(size * 0.82));
-  return `${prefix}e_trim:10/w_${innerSize},h_${innerSize},c_fit/w_${size},h_${size},c_pad,b_white/${path}`;
+  const background = opaque ? "b_white" : "b_transparent";
+  return `${prefix}w_0.75,h_0.75,c_crop,g_center/e_trim:10/w_${innerSize},h_${innerSize},c_fit/w_${size},h_${size},c_pad,${background},q_auto/${path}`;
 }
 
 const rawFaviconUrl =
-  process.env.NEXT_PUBLIC_FAVICON_URL || DEFAULT_BRAND_LOGO_URL;
+  process.env.NEXT_PUBLIC_FAVICON_URL || DEFAULT_FAVICON_URL;
 
 export const APP_FAVICON_URL = getFaviconUrl(rawFaviconUrl, 192);
 
