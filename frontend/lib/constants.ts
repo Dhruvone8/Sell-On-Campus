@@ -20,8 +20,8 @@ export function optimizeCloudinaryUrl(url: string): string {
   const versionOrFileMatch = remainder.match(/(v\d+\/.*|[^\/]+$)/);
   const path = versionOrFileMatch ? versionOrFileMatch[0] : remainder;
 
-  // Trim outer whitespace and deliver modern auto format at best quality
-  return `${prefix}e_trim:10,w_256,h_256,c_pad,b_white,f_auto,q_auto:best/${path}`;
+  // Trim excessive margin and apply clean 8% padding at best quality
+  return `${prefix}e_trim:10/w_216,h_216,c_fit/w_256,h_256,c_pad,b_white,f_auto,q_auto:best/${path}`;
 }
 
 const rawLogoUrl = process.env.NEXT_PUBLIC_LOGO_URL || DEFAULT_BRAND_LOGO_URL;
@@ -38,7 +38,8 @@ export function getFaviconUrl(url: string, size?: number): string {
   const remainder = url.slice(uploadIndex + "/upload/".length);
   const versionOrFileMatch = remainder.match(/(v\d+\/.*|[^\/]+$)/);
   const path = versionOrFileMatch ? versionOrFileMatch[0] : remainder;
-  return `${prefix}e_trim:10,w_${size},h_${size},c_pad,b_white/${path}`;
+  const innerSize = Math.max(16, Math.round(size * 0.82));
+  return `${prefix}e_trim:10/w_${innerSize},h_${innerSize},c_fit/w_${size},h_${size},c_pad,b_white/${path}`;
 }
 
 const rawFaviconUrl =

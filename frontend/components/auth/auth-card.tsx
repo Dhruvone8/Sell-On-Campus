@@ -28,11 +28,11 @@ export function AuthCard({
             <Image
               src={APP_LOGO_URL}
               alt="SellOnCampus Logo"
-              width={48}
-              height={48}
+              width={44}
+              height={44}
               priority
               unoptimized
-              className="h-12 w-12 object-contain shrink-0 mix-blend-multiply transition-transform group-hover:scale-105"
+              className="h-10 w-10 sm:h-11 sm:w-11 object-contain shrink-0 mix-blend-multiply transition-transform group-hover:scale-105"
             />
           )}
         </Link>

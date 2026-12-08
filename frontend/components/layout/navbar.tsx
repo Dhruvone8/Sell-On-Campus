@@ -104,20 +104,20 @@ export function Navbar() {
         <div className="flex items-center shrink-0">
           <Link
             href="/"
-            className="inline-flex items-center gap-2 shrink-0 transition-opacity hover:opacity-95"
+            className="inline-flex items-center gap-1.5 sm:gap-2 shrink-0 transition-opacity hover:opacity-95"
           >
             {APP_LOGO_URL && (
               <Image
                 src={APP_LOGO_URL}
                 alt="SellOnCampus Logo"
-                width={36}
-                height={36}
+                width={32}
+                height={32}
                 priority
                 unoptimized
-                className="h-8 w-8 sm:h-9 sm:w-9 object-contain shrink-0 mix-blend-multiply"
+                className="h-7 w-7 sm:h-8 sm:w-8 object-contain shrink-0 mix-blend-multiply -translate-y-[1px]"
               />
             )}
-            <span className="text-lg sm:text-xl font-bold tracking-tight text-charcoal-900 leading-none">
+            <span className="text-lg sm:text-xl font-bold tracking-tight text-charcoal-900 leading-none translate-y-[0.5px]">
               Sell<span className="text-brand-500">On</span>Campus
             </span>
           </Link>

@@ -25,18 +25,18 @@ export function Footer() {
         <div className="flex flex-col md:flex-row items-center justify-between gap-4 sm:gap-6 text-charcoal-600">
           {/* Brand & Copyright */}
           <div className="flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-1 sm:gap-2.5 text-center sm:text-left">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               {APP_LOGO_URL && (
                 <Image
                   src={APP_LOGO_URL}
                   alt="SellOnCampus Logo"
-                  width={28}
-                  height={28}
+                  width={24}
+                  height={24}
                   unoptimized
-                  className="h-7 w-7 object-contain shrink-0 mix-blend-multiply"
+                  className="h-6 w-6 object-contain shrink-0 mix-blend-multiply -translate-y-[0.5px]"
                 />
               )}
-              <span className="font-bold text-charcoal-900 tracking-tight leading-none">
+              <span className="font-bold text-charcoal-900 tracking-tight leading-none translate-y-[0.5px]">
                 Sell<span className="text-brand-500">On</span>Campus
               </span>
             </div>
