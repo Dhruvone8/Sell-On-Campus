@@ -3,27 +3,35 @@
  */
 
 const DEFAULT_BRAND_LOGO_URL =
-  "https://res.cloudinary.com/tiuyn5qd/image/upload/v1796752635/selloncampus-logo.png";
+  "https://res.cloudinary.com/tiuyn5qd/image/upload/v1796798150/selloncampus-logo.svg";
 
 const DEFAULT_FAVICON_URL =
-  "https://res.cloudinary.com/tiuyn5qd/image/upload/v1796754161/selloncampus-favicon.png";
+  "https://res.cloudinary.com/tiuyn5qd/image/upload/v1796798150/selloncampus-logo.svg";
 
-export function optimizeCloudinaryUrl(url: string): string {
+function extractCloudinaryAsset(url: string): { prefix: string; path: string } | null {
   if (!url || !url.includes("res.cloudinary.com")) {
-    return url;
+    return null;
   }
-
   const uploadIndex = url.indexOf("/upload/");
-  if (uploadIndex === -1) return url;
+  if (uploadIndex === -1) return null;
 
   const prefix = url.slice(0, uploadIndex + "/upload/".length);
   const remainder = url.slice(uploadIndex + "/upload/".length);
-
-  // Strip any existing transformation segment before version/filename
   const versionOrFileMatch = remainder.match(/(v\d+\/.*|[^\/]+$)/);
   const path = versionOrFileMatch ? versionOrFileMatch[0] : remainder;
+  return { prefix, path };
+}
 
-  // Trim excessive margin and apply clean 8% padding at best quality
+export function optimizeCloudinaryUrl(url: string): string {
+  const parsed = extractCloudinaryAsset(url);
+  if (!parsed) return url;
+
+  const { prefix, path } = parsed;
+  if (path.toLowerCase().endsWith(".svg")) {
+    return `${prefix}c_crop,w_420,h_420,g_center/w_256,h_256,c_fit,f_png,q_auto:best/${path}`;
+  }
+
+  // Fallback transform for raster brand assets
   return `${prefix}e_trim:10/w_216,h_216,c_fit/w_256,h_256,c_pad,b_white,f_auto,q_auto:best/${path}`;
 }
 
@@ -32,15 +40,17 @@ const rawLogoUrl = process.env.NEXT_PUBLIC_LOGO_URL || DEFAULT_BRAND_LOGO_URL;
 export const APP_LOGO_URL = optimizeCloudinaryUrl(rawLogoUrl);
 
 export function getFaviconUrl(url: string, size?: number, opaque = false): string {
-  if (!url || !url.includes("res.cloudinary.com") || !size) {
-    return url;
+  if (!size) return url;
+  const parsed = extractCloudinaryAsset(url);
+  if (!parsed) return url;
+
+  const { prefix, path } = parsed;
+  if (path.toLowerCase().endsWith(".svg")) {
+    const cropSize = opaque ? 440 : 392;
+    const bgTransform = opaque ? ",b_white" : "";
+    return `${prefix}c_crop,w_${cropSize},h_${cropSize},g_center/w_${size},h_${size},c_fit${bgTransform},f_png,q_auto/${path}`;
   }
-  const uploadIndex = url.indexOf("/upload/");
-  if (uploadIndex === -1) return url;
-  const prefix = url.slice(0, uploadIndex + "/upload/".length);
-  const remainder = url.slice(uploadIndex + "/upload/".length);
-  const versionOrFileMatch = remainder.match(/(v\d+\/.*|[^\/]+$)/);
-  const path = versionOrFileMatch ? versionOrFileMatch[0] : remainder;
+
   const innerSize = Math.max(16, Math.round(size * 0.82));
   const background = opaque ? "b_white" : "b_transparent";
   return `${prefix}w_0.75,h_0.75,c_crop,g_center/e_trim:10/w_${innerSize},h_${innerSize},c_fit/w_${size},h_${size},c_pad,${background},q_auto/${path}`;
