@@ -23,6 +23,7 @@ interface InboxState {
 
   // ── Messages ────────────────────────────────────────────────────────────
   messages: MessageData[];
+  editingMessage: MessageData | null;
   isLoadingMessages: boolean;
   isSendingMessage: boolean;
 
@@ -59,6 +60,9 @@ interface InboxActions {
   // Messages
   setMessages: (messages: MessageData[]) => void;
   appendMessage: (message: MessageData) => void;
+  updateMessage: (message: MessageData) => void;
+  updateConversationLastMessage: (conversationId: string, message: MessageData) => void;
+  setEditingMessage: (message: MessageData | null) => void;
   setIsLoadingMessages: (value: boolean) => void;
   setIsSendingMessage: (value: boolean) => void;
 
@@ -84,6 +88,7 @@ const initialState: InboxState = {
   selectedConversationId: null,
   currentPendingConversation: null,
   messages: [],
+  editingMessage: null,
   isLoadingMessages: false,
   isSendingMessage: false,
   peerLastReadSequence: 0,
@@ -175,10 +180,66 @@ export const useInboxStore = create<InboxState & InboxActions>()(
 
       appendMessage: (message) =>
         set(
-          (s) => ({ messages: [...s.messages, message] }),
+          (s) => {
+            if (s.messages.some((m) => m.id === message.id)) {
+              return s;
+            }
+            return { messages: [...s.messages, message] };
+          },
           false,
           "inbox/appendMessage"
         ),
+
+      updateMessage: (message) =>
+        set(
+          (s) => ({
+            messages: s.messages.map((m) => {
+              if (m.id !== message.id) return m;
+              if (
+                typeof message.version === "number" &&
+                typeof m.version === "number" &&
+                message.version < m.version
+              ) {
+                return m;
+              }
+              return { ...m, ...message };
+            }),
+          }),
+          false,
+          "inbox/updateMessage"
+        ),
+
+      updateConversationLastMessage: (conversationId, message) =>
+        set(
+          (s) => ({
+            conversations: s.conversations.map((c) => {
+              if (c.id !== conversationId || c.lastMessage?.id !== message.id) {
+                return c;
+              }
+              if (
+                typeof message.version === "number" &&
+                typeof c.lastMessage.version === "number" &&
+                message.version < c.lastMessage.version
+              ) {
+                return c;
+              }
+              return {
+                ...c,
+                lastMessage: {
+                  ...c.lastMessage,
+                  content: message.content,
+                  editedAt: message.editedAt ?? c.lastMessage.editedAt,
+                  version: message.version ?? c.lastMessage.version,
+                },
+              };
+            }),
+          }),
+          false,
+          "inbox/updateConversationLastMessage"
+        ),
+
+      setEditingMessage: (editingMessage) =>
+        set({ editingMessage }, false, "inbox/setEditingMessage"),
 
       setIsLoadingMessages: (isLoadingMessages) =>
         set({ isLoadingMessages }, false, "inbox/setIsLoadingMessages"),
@@ -202,6 +263,7 @@ export const useInboxStore = create<InboxState & InboxActions>()(
         set(
           {
             messages: [],
+            editingMessage: null,
             peerLastReadSequence: 0,
             initialUserLastReadSequence: undefined,
           },

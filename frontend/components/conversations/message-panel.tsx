@@ -14,8 +14,12 @@ export type MessageData = {
   conversationId: string;
   senderId: string;
   sequence: number;
+  editedAt?: string | null;
+  version?: number;
   createdAt: string;
 };
+
+const EDIT_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 
 /** Format a date into a WhatsApp-style day label: Today, Yesterday, or "3 Oct 2026" */
 function formatDateLabel(date: Date): string {
@@ -48,6 +52,10 @@ export interface MessagePanelProps {
   isLoadingMessages: boolean;
   isSending: boolean;
   onSendMessage: (content: string) => Promise<void>;
+  onEditMessage?: (messageId: string, content: string) => Promise<boolean>;
+  editingMessage?: MessageData | null;
+  onStartEdit?: (message: MessageData) => void;
+  onCancelEdit?: () => void;
   onBack?: () => void;
   error?: string | null;
   isConnected?: boolean;
@@ -63,6 +71,10 @@ export function MessagePanel({
   isLoadingMessages,
   isSending,
   onSendMessage,
+  onEditMessage,
+  editingMessage = null,
+  onStartEdit,
+  onCancelEdit,
   onBack,
   error,
   isConnected,
@@ -71,11 +83,41 @@ export function MessagePanel({
   className,
 }: MessagePanelProps) {
   const messagesEndRef = React.useRef<HTMLDivElement>(null);
+  const prevScrollMetaRef = React.useRef<{ conversationId: string | null; count: number; lastId: string | null }>({
+    conversationId: null,
+    count: 0,
+    lastId: null,
+  });
+  const [now, setNow] = React.useState(() => Date.now());
 
-  // Auto-scroll to latest message
+  // Periodically refresh current time so the 15-minute edit action hides when expired
   React.useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, isLoadingMessages]);
+    const interval = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(interval);
+  }, []);
+
+  // Auto-scroll on initial load or when a new message is appended (avoid yanking scroll on edits)
+  React.useEffect(() => {
+    if (isLoadingMessages) return;
+
+    const convId = conversation?.id ?? null;
+    const lastId = messages.length > 0 ? messages[messages.length - 1].id : null;
+    const prev = prevScrollMetaRef.current;
+
+    const switchedConversation = prev.conversationId !== convId;
+    const newMessageAppended =
+      messages.length > prev.count || (lastId !== null && lastId !== prev.lastId);
+
+    if (switchedConversation || newMessageAppended) {
+      messagesEndRef.current?.scrollIntoView({ behavior: switchedConversation ? "auto" : "smooth" });
+    }
+
+    prevScrollMetaRef.current = {
+      conversationId: convId,
+      count: messages.length,
+      lastId,
+    };
+  }, [conversation?.id, messages, isLoadingMessages]);
 
   // Find the index of the first unread incoming message for the divider
   const unreadDividerIndex = React.useMemo(() => {
@@ -210,9 +252,17 @@ export function MessagePanel({
                   <MessageBubble
                     content={msg.content}
                     createdAt={msg.createdAt}
+                    editedAt={msg.editedAt}
                     isCurrentUser={isCurrentUser}
                     sequence={msg.sequence}
                     peerLastReadSequence={peerLastReadSequence}
+                    canEdit={
+                      isCurrentUser &&
+                      Boolean(onStartEdit) &&
+                      now - new Date(msg.createdAt).getTime() <= EDIT_WINDOW_MS
+                    }
+                    isEditing={editingMessage?.id === msg.id}
+                    onEdit={onStartEdit ? () => onStartEdit(msg) : undefined}
                   />
                 </React.Fragment>
               );
@@ -224,7 +274,11 @@ export function MessagePanel({
 
       {/* 3. Bottom Composer Bar */}
       <MessageInput
+        key={editingMessage?.id ?? "compose"}
         onSendMessage={onSendMessage}
+        onEditMessage={onEditMessage}
+        editingMessage={editingMessage}
+        onCancelEdit={onCancelEdit}
         isSending={isSending}
         disabled={isLoadingMessages}
         isBuyer={isBuyer}

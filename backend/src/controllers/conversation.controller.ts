@@ -2,7 +2,8 @@ import type { Request, Response } from "express";
 import {
     createConversation as createConversationService, createMessage as createMessageService,
     getConversationMessages as getConversationMessagesService, getUserConversations as getUserConversationsService,
-    getConversationById as getConversationByIdService, markConversationRead as markConversationReadService
+    getConversationById as getConversationByIdService, markConversationRead as markConversationReadService,
+    editMessage as editMessageService
 } from "../services/conversation.service.js";
 import { AppError } from "../lib/error.js";
 
@@ -101,4 +102,22 @@ export async function getConversationById(req: Request, res: Response) {
     const conversation = await getConversationByIdService(conversationId, userId);
 
     return res.status(200).json({ conversation });
+}
+
+export async function editMessage(req: Request, res: Response) {
+    const userId = req.userId;
+    const { conversationId, messageId } = req.params;
+    const { content } = req.body;
+
+    if (!userId) {
+        throw new AppError("Unauthenticated", 401);
+    }
+
+    if (typeof conversationId !== "string" || typeof messageId !== "string") {
+        throw new AppError("Invalid conversation or message ID", 400);
+    }
+
+    const message = await editMessageService(conversationId, messageId, userId, content);
+
+    return res.status(200).json({ message });
 }

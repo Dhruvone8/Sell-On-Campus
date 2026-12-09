@@ -31,6 +31,7 @@ function ConversationsContent() {
   const selectedConversationId = useInboxStore((s) => s.selectedConversationId);
   const currentPendingConversation = useInboxStore((s) => s.currentPendingConversation);
   const messages             = useInboxStore((s) => s.messages);
+  const editingMessage       = useInboxStore((s) => s.editingMessage);
   const isLoadingConversations = useInboxStore((s) => s.isLoadingConversations);
   const isLoadingMessages    = useInboxStore((s) => s.isLoadingMessages);
   const isSendingMessage     = useInboxStore((s) => s.isSendingMessage);
@@ -46,6 +47,9 @@ function ConversationsContent() {
   const setCurrentPendingConversation = useInboxStore((s) => s.setCurrentPendingConversation);
   const setMessages               = useInboxStore((s) => s.setMessages);
   const appendMessage             = useInboxStore((s) => s.appendMessage);
+  const updateMessage             = useInboxStore((s) => s.updateMessage);
+  const updateConversationLastMessage = useInboxStore((s) => s.updateConversationLastMessage);
+  const setEditingMessage         = useInboxStore((s) => s.setEditingMessage);
   const setIsLoadingMessages      = useInboxStore((s) => s.setIsLoadingMessages);
   const setIsSendingMessage       = useInboxStore((s) => s.setIsSendingMessage);
   const setPeerLastReadSequence   = useInboxStore((s) => s.setPeerLastReadSequence);
@@ -330,6 +334,8 @@ function ConversationsContent() {
         return;
       }
 
+      setEditingMessage(null);
+
       await Promise.resolve();
       if (!isMounted) return;
 
@@ -396,6 +402,7 @@ function ConversationsContent() {
     markAsRead,
     resetActiveChat,
     setMessages,
+    setEditingMessage,
     setIsLoadingMessages,
     setPeerLastReadSequence,
     setInitialUserLastReadSequence,
@@ -446,6 +453,17 @@ function ConversationsContent() {
       }
     });
 
+    const unsubEditedMessage = subscribe("message:edited", (raw: unknown) => {
+      const editedMsg = raw as MessageData & { conversationId: string };
+      if (!editedMsg || !editedMsg.id || !editedMsg.conversationId) return;
+
+      if (editedMsg.conversationId === selectedConversationId) {
+        updateMessage(editedMsg);
+      }
+
+      updateConversationLastMessage(editedMsg.conversationId, editedMsg);
+    });
+
     // Listener for read receipts
     const unsubReadReceipt = subscribe("conversation:read", (raw: unknown) => {
       const data = raw as { conversationId: string; lastReadSequence: number };
@@ -461,6 +479,7 @@ function ConversationsContent() {
 
     return () => {
       unsubNewMessage();
+      unsubEditedMessage();
       unsubReadReceipt();
     };
   }, [
@@ -470,6 +489,8 @@ function ConversationsContent() {
     fetchConversations,
     setUnreadMessagesCount,
     appendMessage,
+    updateMessage,
+    updateConversationLastMessage,
     upsertConversation,
     updateConversationUnread,
     setPeerLastReadSequence,
@@ -538,6 +559,56 @@ function ConversationsContent() {
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : "Error sending message";
       setError(errMsg);
+    } finally {
+      setIsSendingMessage(false);
+    }
+  };
+
+  // 5b. Edit message
+  const handleEditMessage = async (messageId: string, content: string): Promise<boolean> => {
+    if (!selectedConversationId) return false;
+
+    try {
+      setIsSendingMessage(true);
+      setError(null);
+
+      const res = await fetch(
+        `${API_URL}/api/conversations/${selectedConversationId}/messages/${messageId}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({ content }),
+        }
+      );
+
+      let data: Record<string, unknown> | null = null;
+      try {
+        data = (await res.json()) as Record<string, unknown>;
+      } catch {
+        // Non-JSON response
+      }
+
+      if (!res.ok) {
+        const errorMsg =
+          (data && typeof data.message === "string" ? data.message : null) ||
+          `Failed to edit message (${res.status})`;
+        throw new Error(errorMsg);
+      }
+
+      const updatedMsg = (data?.message || data) as MessageData;
+      if (!updatedMsg || !updatedMsg.id) {
+        throw new Error("Invalid message response from server");
+      }
+
+      updateMessage(updatedMsg);
+      updateConversationLastMessage(selectedConversationId, updatedMsg);
+      setEditingMessage(null);
+      return true;
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : "Error editing message";
+      setError(errMsg);
+      return false;
     } finally {
       setIsSendingMessage(false);
     }
@@ -639,6 +710,10 @@ function ConversationsContent() {
             isLoadingMessages={isLoadingMessages}
             isSending={isSendingMessage}
             onSendMessage={handleSendMessage}
+            onEditMessage={handleEditMessage}
+            editingMessage={editingMessage}
+            onStartEdit={(msg) => setEditingMessage(msg)}
+            onCancelEdit={() => setEditingMessage(null)}
             onBack={() => {
               setSelectedConversationId(null);
               setCurrentPendingConversation(null);
