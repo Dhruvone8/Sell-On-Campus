@@ -4,6 +4,8 @@ import { AppError } from "../lib/error.js";
 import { sendToUser } from "../websocket/websocket.manager.js";
 import { sendPushNotification } from "./push.service.js";
 
+const EDIT_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
+
 function encodeConversationCursor(updatedAt: Date, id: string) {
     return Buffer.from(
         JSON.stringify({
@@ -346,7 +348,9 @@ export async function getUserConversations(userId: string, limit: number, cursor
                     content: true,
                     senderId: true,
                     sequence: true,
-                    createdAt: true
+                    createdAt: true,
+                    version: true,
+                    editedAt: true
                 },
             },
         },
@@ -552,6 +556,8 @@ export async function getConversationById(conversationId: string, userId: string
                     senderId: true,
                     sequence: true,
                     createdAt: true,
+                    version: true,
+                    editedAt: true
                 },
             },
         },
@@ -596,4 +602,86 @@ export async function getConversationById(conversationId: string, userId: string
         sellerId: conversation.seller.id,
         isBuyer,
     };
+}
+
+export async function editMessage(conversationId: string, messageId: string, userId: string, content: string) {
+    const message = await prisma.message.findFirst({
+        where: {
+            id: messageId,
+            conversationId,
+        },
+        select: {
+            id: true,
+            content: true,
+            conversationId: true,
+            senderId: true,
+            sequence: true,
+            editedAt: true,
+            version: true,
+            createdAt: true,
+            conversation: {
+                select: {
+                    buyerId: true,
+                    sellerId: true,
+                },
+            },
+        },
+    });
+
+    if (!message) {
+        throw new AppError("Message not found", 404);
+    }
+
+    if (message.senderId !== userId) {
+        throw new AppError("You can only edit your own messages", 403);
+    }
+
+    const ageMs = Date.now() - message.createdAt.getTime();
+    if (ageMs > EDIT_WINDOW_MS) {
+        throw new AppError("Messages can only be edited within 15 minutes of sending", 403);
+    }
+
+    // No-op guard: don't mark as edited if the text didn't actually change
+    if (message.content === content) {
+        const { conversation: _conv, ...unchangedMessage } = message;
+        return unchangedMessage;
+    }
+
+    const cutoff = new Date(Date.now() - EDIT_WINDOW_MS);
+
+    const updatedMessage = await prisma.$transaction(async (tx) => {
+        const result = await tx.message.updateMany({
+            where: {
+                id: message.id,
+                conversationId,
+                senderId: userId,
+                version: message.version,
+                createdAt: { gte: cutoff },
+            },
+            data: {
+                content,
+                editedAt: new Date(),
+                version: { increment: 1 },
+            },
+        });
+
+        if (result.count === 0) {
+            throw new AppError("Message could not be edited (expired or updated concurrently)", 409);
+        }
+
+        return tx.message.findUniqueOrThrow({
+            where: { id: message.id },
+        });
+    });
+
+    const recipientId =
+        message.conversation.buyerId === userId
+            ? message.conversation.sellerId
+            : message.conversation.buyerId;
+
+    // Broadcast to both recipient and sender's other open tabs/devices
+    sendToUser(recipientId, { type: "message:edited", data: updatedMessage });
+    sendToUser(userId, { type: "message:edited", data: updatedMessage });
+
+    return updatedMessage;
 }

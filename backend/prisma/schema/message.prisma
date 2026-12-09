@@ -13,6 +13,9 @@ model Message {
 
   sequence Int
 
+  editedAt DateTime?
+  version  Int       @default(1)
+
   createdAt DateTime @default(now())
 
   @@unique([conversationId, sequence])

@@ -21,3 +21,7 @@ export const userConversationsQuerySchema = z.object({
 export const markConversationReadSchema = z.object({
     lastReadSequence: z.coerce.number().int().min(0),
 });
+
+export const editMessageSchema = z.object({
+  content: z.string().trim().min(1).max(1000),
+});
