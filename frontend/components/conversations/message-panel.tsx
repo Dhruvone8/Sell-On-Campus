@@ -51,13 +51,15 @@ export interface MessagePanelProps {
   currentUserId: string | null;
   isLoadingMessages: boolean;
   isSending: boolean;
-  onSendMessage: (content: string) => Promise<void>;
+  onSendMessage: (content: string) => Promise<boolean | void>;
   onEditMessage?: (messageId: string, content: string) => Promise<boolean>;
   editingMessage?: MessageData | null;
   onStartEdit?: (message: MessageData) => void;
   onCancelEdit?: () => void;
   onBack?: () => void;
   error?: string | null;
+  submissionError?: string | null;
+  onDismissSubmissionError?: () => void;
   isConnected?: boolean;
   peerLastReadSequence?: number;
   initialUserLastReadSequence?: number;
@@ -77,6 +79,8 @@ export function MessagePanel({
   onCancelEdit,
   onBack,
   error,
+  submissionError = null,
+  onDismissSubmissionError,
   isConnected,
   peerLastReadSequence,
   initialUserLastReadSequence,
@@ -88,6 +92,7 @@ export function MessagePanel({
     count: 0,
     lastId: null,
   });
+  const [composeDrafts, setComposeDrafts] = React.useState<Record<string, string>>({});
   const [now, setNow] = React.useState(() => Date.now());
 
   // Periodically refresh current time so the 15-minute edit action hides when expired
@@ -274,11 +279,19 @@ export function MessagePanel({
 
       {/* 3. Bottom Composer Bar */}
       <MessageInput
-        key={editingMessage?.id ?? "compose"}
+        key={`${conversation.id}:${editingMessage?.id ?? "compose"}`}
         onSendMessage={onSendMessage}
         onEditMessage={onEditMessage}
         editingMessage={editingMessage}
         onCancelEdit={onCancelEdit}
+        composeDraft={composeDrafts[conversation.id] ?? ""}
+        onComposeDraftChange={(draft) =>
+          setComposeDrafts((prev) =>
+            prev[conversation.id] === draft ? prev : { ...prev, [conversation.id]: draft }
+          )
+        }
+        submissionError={submissionError}
+        onDismissSubmissionError={onDismissSubmissionError}
         isSending={isSending}
         disabled={isLoadingMessages}
         isBuyer={isBuyer}
