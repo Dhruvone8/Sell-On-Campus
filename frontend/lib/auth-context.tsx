@@ -9,6 +9,15 @@ import { queryKeys } from "./query-keys";
 import { useAuthStore } from "./stores/auth.store";
 import { useInboxStore } from "./stores/inbox.store";
 import { deleteSubscriptionFromServer } from "./push";
+import { installAuthFetch, SESSION_EXPIRED_EVENT } from "./auth-fetch";
+
+// Patch window.fetch before any component can fire a request (client only).
+installAuthFetch();
+
+/** Fired after the tab returns from a long background period and the session was re-validated. */
+export const SESSION_RESUMED_EVENT = "soc:session-resumed";
+/** Minimum time hidden before we re-validate (access tokens last 15 min; sockets die when frozen). */
+const RESUME_AFTER_HIDDEN_MS = 30_000;
 
 export const authSyncChannel =
   typeof window !== "undefined" && "BroadcastChannel" in window
@@ -274,6 +283,78 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [verifyAndRefreshAuth]);
+
+  // ── Resume handling (mobile: backgrounded tabs, frozen pages, bfcache) ──
+  // Keep latest values in refs so the listeners are registered exactly once.
+  const isAuthenticatedRef = React.useRef(isAuthenticated);
+  React.useEffect(() => { isAuthenticatedRef.current = isAuthenticated; }, [isAuthenticated]);
+  const checkAuthRef = React.useRef(checkAuth);
+  React.useEffect(() => { checkAuthRef.current = checkAuth; }, [checkAuth]);
+
+  React.useEffect(() => {
+    let hiddenAt: number | null = document.visibilityState === "hidden" ? Date.now() : null;
+    let resuming = false;
+
+    const resume = async (force: boolean) => {
+      const hiddenFor = hiddenAt === null ? 0 : Date.now() - hiddenAt;
+      hiddenAt = null;
+      if (resuming || !isAuthenticatedRef.current) return;
+      if (!force && hiddenFor < RESUME_AFTER_HIDDEN_MS) return;
+
+      resuming = true;
+      try {
+        // The fetch wrapper refreshes an expired access token transparently.
+        const res = await fetch(`${API_URL}/api/users/me`, {
+          method: "GET",
+          credentials: "include",
+        }).catch(() => null);
+
+        // Offline / flaky network on resume: don't log the user out, just retry later.
+        if (!res || (!res.ok && res.status !== 401)) return;
+
+        // Re-sync user + badge counts (also marks the user logged out if the session is truly dead).
+        await checkAuthRef.current();
+        if (res.ok) {
+          // Cached query data may be stale or have failed with 401 while we were away.
+          void queryClient.invalidateQueries();
+          window.dispatchEvent(new Event(SESSION_RESUMED_EVENT));
+        }
+      } finally {
+        resuming = false;
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        hiddenAt = Date.now();
+      } else {
+        void resume(false);
+      }
+    };
+    // bfcache restore: JS state is stale and no remount happens.
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) void resume(true);
+    };
+    const onOnline = () => void resume(true);
+
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pageshow", onPageShow);
+    window.addEventListener("online", onOnline);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pageshow", onPageShow);
+      window.removeEventListener("online", onOnline);
+    };
+  }, [queryClient]);
+
+  // Refresh token is dead/revoked: drop to a logged-out UI instead of showing "unauthorized" everywhere.
+  React.useEffect(() => {
+    const onExpired = () => {
+      if (isAuthenticatedRef.current) void checkAuthRef.current();
+    };
+    window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
+  }, []);
 
   return (
     <AuthContext.Provider
