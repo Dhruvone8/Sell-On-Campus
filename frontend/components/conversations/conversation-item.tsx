@@ -27,6 +27,8 @@ export type ConversationItemData = {
     content: string;
     senderId: string;
     sequence: number;
+    editedAt?: string | null;
+    version?: number;
     createdAt: string;
   } | null;
   unreadCount: number;

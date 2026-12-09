@@ -41,6 +41,12 @@ export const conversationRateLimiters = {
         keyPrefix: "send-message-user",
         keyGenerator: (req: Request) => req.userId || "unknown",
     }),
+    editMessage: rateLimit({
+        windowSeconds: 60,
+        maxRequests: 20,
+        keyPrefix: "edit-message-user",
+        keyGenerator: (req: Request) => req.userId || "unknown",
+    }),
 };
 
 export const reportRateLimiters = {
