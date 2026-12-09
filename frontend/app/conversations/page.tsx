@@ -63,6 +63,7 @@ function ConversationsContent() {
 
   // ── Local-only UI state (not shared, stays local) ────────────────────────
   const [error, setError] = React.useState<string | null>(null);
+  const [submissionError, setSubmissionError] = React.useState<string | null>(null);
 
   // Keep a ref so WebSocket handlers and fetcher can read the live list and deepLinkedId without stale closures
   const conversationsRef = React.useRef<ConversationItemData[]>(conversations);
@@ -331,10 +332,12 @@ function ConversationsContent() {
     async function fetchMessages() {
       if (!selectedConversationId) {
         resetActiveChat();
+        setSubmissionError(null);
         return;
       }
 
       setEditingMessage(null);
+      setSubmissionError(null);
 
       await Promise.resolve();
       if (!isMounted) return;
@@ -497,15 +500,16 @@ function ConversationsContent() {
   ]);
 
   // 5. Send message
-  const handleSendMessage = async (content: string) => {
-    if (!selectedConversationId) return;
+  const handleSendMessage = async (content: string): Promise<boolean> => {
+    const targetConversationId = selectedConversationId;
+    if (!targetConversationId) return false;
 
     try {
       setIsSendingMessage(true);
-      setError(null);
+      setSubmissionError(null);
 
       const res = await fetch(
-        `${API_URL}/api/conversations/${selectedConversationId}/messages`,
+        `${API_URL}/api/conversations/${targetConversationId}/messages`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -534,12 +538,14 @@ function ConversationsContent() {
       }
 
       // Optimistic append to messages with deduplication
-      appendMessage(newMsg);
+      if (useInboxStore.getState().selectedConversationId === targetConversationId) {
+        appendMessage(newMsg);
+      }
 
       // Update lastMessage and bump conversation to top of list
       const item =
-        conversations.find((c) => c.id === selectedConversationId) ||
-        (currentPendingConversation?.id === selectedConversationId
+        conversations.find((c) => c.id === targetConversationId) ||
+        (currentPendingConversation?.id === targetConversationId
           ? currentPendingConversation
           : null);
       if (item) {
@@ -556,9 +562,13 @@ function ConversationsContent() {
         upsertConversation(updatedItem);
       }
       setCurrentPendingConversation(null);
+      return true;
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : "Error sending message";
-      setError(errMsg);
+      if (useInboxStore.getState().selectedConversationId === targetConversationId) {
+        setSubmissionError(errMsg);
+      }
+      return false;
     } finally {
       setIsSendingMessage(false);
     }
@@ -566,14 +576,15 @@ function ConversationsContent() {
 
   // 5b. Edit message
   const handleEditMessage = async (messageId: string, content: string): Promise<boolean> => {
-    if (!selectedConversationId) return false;
+    const targetConversationId = selectedConversationId;
+    if (!targetConversationId) return false;
 
     try {
       setIsSendingMessage(true);
-      setError(null);
+      setSubmissionError(null);
 
       const res = await fetch(
-        `${API_URL}/api/conversations/${selectedConversationId}/messages/${messageId}`,
+        `${API_URL}/api/conversations/${targetConversationId}/messages/${messageId}`,
         {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
@@ -601,13 +612,19 @@ function ConversationsContent() {
         throw new Error("Invalid message response from server");
       }
 
-      updateMessage(updatedMsg);
-      updateConversationLastMessage(selectedConversationId, updatedMsg);
-      setEditingMessage(null);
+      if (useInboxStore.getState().selectedConversationId === targetConversationId) {
+        updateMessage(updatedMsg);
+        if (useInboxStore.getState().editingMessage?.id === messageId) {
+          setEditingMessage(null);
+        }
+      }
+      updateConversationLastMessage(targetConversationId, updatedMsg);
       return true;
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : "Error editing message";
-      setError(errMsg);
+      if (useInboxStore.getState().selectedConversationId === targetConversationId) {
+        setSubmissionError(errMsg);
+      }
       return false;
     } finally {
       setIsSendingMessage(false);
@@ -712,14 +729,22 @@ function ConversationsContent() {
             onSendMessage={handleSendMessage}
             onEditMessage={handleEditMessage}
             editingMessage={editingMessage}
-            onStartEdit={(msg) => setEditingMessage(msg)}
-            onCancelEdit={() => setEditingMessage(null)}
+            onStartEdit={(msg) => {
+              setSubmissionError(null);
+              setEditingMessage(msg);
+            }}
+            onCancelEdit={() => {
+              setSubmissionError(null);
+              setEditingMessage(null);
+            }}
             onBack={() => {
               setSelectedConversationId(null);
               setCurrentPendingConversation(null);
               router.replace("/conversations");
             }}
             error={error}
+            submissionError={submissionError}
+            onDismissSubmissionError={() => setSubmissionError(null)}
             isConnected={isConnected}
             peerLastReadSequence={peerLastReadSequence}
             initialUserLastReadSequence={initialUserLastReadSequence}

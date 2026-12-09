@@ -1,15 +1,19 @@
 "use client";
 
 import * as React from "react";
-import { Send, Loader2, Pencil, X, Check } from "lucide-react";
+import { Send, Loader2, Pencil, X, Check, AlertCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { MessageData } from "./message-panel";
 
 export interface MessageInputProps {
-  onSendMessage: (content: string) => Promise<void>;
+  onSendMessage: (content: string) => Promise<boolean | void>;
   onEditMessage?: (messageId: string, content: string) => Promise<boolean>;
   editingMessage?: MessageData | null;
   onCancelEdit?: () => void;
+  composeDraft?: string;
+  onComposeDraftChange?: (draft: string) => void;
+  submissionError?: string | null;
+  onDismissSubmissionError?: () => void;
   isSending: boolean;
   disabled?: boolean;
   className?: string;
@@ -27,29 +31,39 @@ export function MessageInput({
   onEditMessage,
   editingMessage = null,
   onCancelEdit,
+  composeDraft = "",
+  onComposeDraftChange,
+  submissionError = null,
+  onDismissSubmissionError,
   isSending,
   disabled = false,
   className,
   isBuyer = false,
 }: MessageInputProps) {
-  const [content, setContent] = React.useState(editingMessage?.content ?? "");
+  const [content, setContent] = React.useState(
+    editingMessage ? editingMessage.content : composeDraft
+  );
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
+  const editingId = editingMessage?.id ?? null;
 
   React.useEffect(() => {
-    if (!editingMessage) return;
+    const el = textareaRef.current;
+    if (!el) return;
 
     const frame = requestAnimationFrame(() => {
-      const el = textareaRef.current;
-      if (!el) return;
-      el.focus();
-      const len = editingMessage.content.length;
-      el.setSelectionRange(len, len);
-      el.style.height = "auto";
-      el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
+      if (editingId) {
+        el.focus();
+        const len = el.value.length;
+        el.setSelectionRange(len, len);
+      }
+      if (el.value) {
+        el.style.height = "auto";
+        el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
+      }
     });
 
     return () => cancelAnimationFrame(frame);
-  }, [editingMessage]);
+  }, [editingId]);
 
   const isEditing = Boolean(editingMessage);
   const trimmed = content.trim();
@@ -66,8 +80,11 @@ export function MessageInput({
       return;
     }
 
-    await onSendMessage(trimmed);
+    const result = await onSendMessage(trimmed);
+    if (result === false) return;
+
     setContent("");
+    onComposeDraftChange?.("");
 
     // Reset textarea height
     if (textareaRef.current) {
@@ -88,7 +105,14 @@ export function MessageInput({
   };
 
   const handleInput = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    setContent(e.target.value);
+    const nextValue = e.target.value;
+    setContent(nextValue);
+    if (!isEditing) {
+      onComposeDraftChange?.(nextValue);
+    }
+    if (submissionError) {
+      onDismissSubmissionError?.();
+    }
     // Auto expand
     e.target.style.height = "auto";
     e.target.style.height = `${Math.min(e.target.scrollHeight, 120)}px`;
@@ -96,6 +120,12 @@ export function MessageInput({
 
   const handleQuickPromptClick = (prompt: string) => {
     setContent(prompt);
+    if (!isEditing) {
+      onComposeDraftChange?.(prompt);
+    }
+    if (submissionError) {
+      onDismissSubmissionError?.();
+    }
     if (textareaRef.current) {
       textareaRef.current.focus();
     }
@@ -108,6 +138,29 @@ export function MessageInput({
         className
       )}
     >
+      {/* Inline Submission / Edit Error */}
+      {submissionError && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs animate-in fade-in-20 duration-150"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span className="break-words">{submissionError}</span>
+          </div>
+          {onDismissSubmissionError && (
+            <button
+              type="button"
+              onClick={onDismissSubmissionError}
+              aria-label="Dismiss error"
+              className="p-1 rounded-md text-red-500 hover:text-red-700 hover:bg-red-100/70 transition-colors cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      )}
+
       {/* WhatsApp-style Edit Mode Bar */}
       {editingMessage && (
         <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-brand-50/70 border border-brand-200/70 border-l-4 border-l-brand-500 animate-in fade-in-20 duration-150">
