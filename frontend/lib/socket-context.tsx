@@ -165,7 +165,10 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
           reconnectTimeoutRef.current = setTimeout(() => {
             // The handshake authenticates with the access cookie, which may have expired
             // while the tab was backgrounded: refresh it first or we'd retry with a dead token.
-            void refreshSession().finally(() => {
+            void refreshSession().then((result) => {
+              // "expired": refresh token is dead. refreshSession already notified the auth provider,
+              // which signs the user out and tears this socket down; reconnecting would just loop.
+              if (result === "expired") return;
               if (isAuthenticatedRef.current) connectRef.current();
             });
           }, delay);
