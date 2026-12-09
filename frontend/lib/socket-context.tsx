@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { useAuth } from "./auth-context";
+import { useAuth, SESSION_RESUMED_EVENT } from "./auth-context";
+import { refreshSession } from "./auth-fetch";
 import { WS_URL } from "./constants";
 
 export type WebSocketEventPayload = {
@@ -162,7 +163,14 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
           const delay = Math.min(1000 * Math.pow(1.5, reconnectAttemptsRef.current), 10000);
           reconnectAttemptsRef.current += 1;
           reconnectTimeoutRef.current = setTimeout(() => {
-            connectRef.current();
+            // The handshake authenticates with the access cookie, which may have expired
+            // while the tab was backgrounded: refresh it first or we'd retry with a dead token.
+            void refreshSession().then((result) => {
+              // "expired": refresh token is dead. refreshSession already notified the auth provider,
+              // which signs the user out and tears this socket down; reconnecting would just loop.
+              if (result === "expired") return;
+              if (isAuthenticatedRef.current) connectRef.current();
+            });
           }, delay);
         }
       };
@@ -190,6 +198,16 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
       disconnect();
     };
   }, [isAuthenticated, connect, disconnect]);
+
+  // After a long background period mobile browsers often leave a "zombie" socket that
+  // still reports OPEN. The auth provider re-validates the session on resume; reopen then.
+  React.useEffect(() => {
+    const onResumed = () => {
+      if (isAuthenticatedRef.current) connectRef.current();
+    };
+    window.addEventListener(SESSION_RESUMED_EVENT, onResumed);
+    return () => window.removeEventListener(SESSION_RESUMED_EVENT, onResumed);
+  }, []);
 
   const isConnected = Boolean(isAuthenticated && rawConnected);
 

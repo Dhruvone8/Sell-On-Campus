@@ -234,7 +234,14 @@ export async function refreshAccessToken(req: Request, res: Response) {
             return res.status(401).json({ message: "Unauthorized" });
         }
 
-        const userId = await verifyRefreshToken(refreshToken);
+        let userId: string | null | undefined;
+        try {
+            userId = await verifyRefreshToken(refreshToken);
+        } catch {
+            // Invalid/expired refresh token: the session is genuinely dead.
+            clearAuthCookies(res);
+            return res.status(401).json({ message: "Unauthorized" });
+        }
 
         if (!userId) {
             return res.status(401).json({ message: "Unauthorized" });
@@ -257,9 +264,9 @@ export async function refreshAccessToken(req: Request, res: Response) {
         return res.status(200).json({ message: "Access token refreshed successfully" });
 
     } catch (error) {
+        // Transient failure (e.g. DB): keep the cookies so the client can retry.
         console.error("Refresh token error:", error);
-        clearAuthCookies(res);
-        return res.status(401).json({ message: "Unauthorized" });
+        return res.status(500).json({ message: "Could not refresh session" });
     }
 }
 
