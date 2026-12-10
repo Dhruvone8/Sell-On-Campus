@@ -158,6 +158,10 @@ function ConversationsContent() {
       const hasNavigationChanged = () =>
         navigationEpochRef.current !== navEpoch ||
         (targetIdOverride === undefined && deepLinkedConversationIdRef.current !== targetParamId);
+      const isTargetStillActive = () =>
+        Boolean(targetParamId) &&
+        (targetIdOverride !== undefined || deepLinkedConversationIdRef.current === targetParamId) &&
+        useInboxStore.getState().selectedConversationId === targetParamId;
 
       let targetSelectedId: string | null = null;
       if (targetParamId) {
@@ -190,7 +194,7 @@ function ConversationsContent() {
       if (targetParamId) {
         const inList = sanitizedList.find((c) => c.id === targetParamId);
         if (inList) {
-          if (!hasNavigationChanged()) {
+          if (isTargetStillActive()) {
             setSelectedConversationId(targetParamId);
             setCurrentPendingConversation(null);
           }
@@ -215,20 +219,27 @@ function ConversationsContent() {
               if (useAuthStore.getState().sessionGeneration !== gen) return;
 
               if (singleData.conversation) {
+                const stillActive = isTargetStillActive();
+
                 if (singleData.conversation.lastMessage) {
-                  upsertConversation({ ...singleData.conversation, unreadCount: 0 });
-                  if (!hasNavigationChanged()) {
+                  upsertConversation(
+                    stillActive
+                      ? { ...singleData.conversation, unreadCount: 0 }
+                      : singleData.conversation
+                  );
+                  if (stillActive) {
                     setCurrentPendingConversation(null);
                   }
-                } else if (!hasNavigationChanged()) {
+                } else if (stillActive) {
                   // Keep empty conversation out of list, but active in message panel
                   setCurrentPendingConversation(singleData.conversation);
                 }
-                if (!hasNavigationChanged()) {
+
+                if (stillActive) {
                   setSelectedConversationId(targetParamId);
                 }
               }
-            } else if (!hasNavigationChanged()) {
+            } else if (isTargetStillActive()) {
               setSelectedConversationId(
                 sanitizedList.length > 0 && typeof window !== "undefined" && window.innerWidth >= 768
                   ? sanitizedList[0].id
@@ -238,7 +249,7 @@ function ConversationsContent() {
             }
           } catch {
             if (useAuthStore.getState().sessionGeneration !== gen) return;
-            if (!hasNavigationChanged()) {
+            if (isTargetStillActive()) {
               setSelectedConversationId(
                 sanitizedList.length > 0 && typeof window !== "undefined" && window.innerWidth >= 768
                   ? sanitizedList[0].id
