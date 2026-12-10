@@ -47,6 +47,7 @@ export function usePushNotifications() {
     const handleLocalSubscriptionSync = (event: Event) => {
       const detail = (event as CustomEvent<{ isSubscribed: boolean; permission?: NotificationPermission }>).detail;
       if (!detail) return;
+      checkIdRef.current++;
       setIsSubscribed(detail.isSubscribed);
       setIsChecking(false);
       if (detail.permission) {
