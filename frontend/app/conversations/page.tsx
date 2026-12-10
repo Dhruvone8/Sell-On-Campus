@@ -76,6 +76,9 @@ function ConversationsContent() {
     deepLinkedConversationIdRef.current = deepLinkedConversationId;
   }, [deepLinkedConversationId]);
 
+  // Tracks whether the current chat was opened from the /conversations list (so onBack can pop history cleanly)
+  const pushedHistoryFromListRef = React.useRef(false);
+
   // 1. Fetch current user profile to determine currentUserId
   React.useEffect(() => {
     let isMounted = true;
@@ -283,22 +286,25 @@ function ConversationsContent() {
     };
   }, [isAuthLoading, isAuthenticated, fetchConversations, setIsLoadingConversations]);
 
-  // 2b. Synchronize active selection when URL deep link changes (without refetching list)
+  // 2b. Synchronize active selection when URL deep link changes (one-way: URL -> store)
   React.useEffect(() => {
+    const currentSelectedId = useInboxStore.getState().selectedConversationId;
+
     if (deepLinkedConversationId) {
-      if (selectedConversationId !== deepLinkedConversationId) {
+      if (currentSelectedId !== deepLinkedConversationId) {
         setSelectedConversationId(deepLinkedConversationId);
         setCurrentPendingConversation(null);
       }
     } else {
+      pushedHistoryFromListRef.current = false;
       // URL has no conversation query param (e.g. user navigated back to /conversations)
       // On mobile screens, deselect so the conversation list is visible
-      if (typeof window !== "undefined" && window.innerWidth < 768 && selectedConversationId) {
+      if (typeof window !== "undefined" && window.innerWidth < 768 && currentSelectedId) {
         setSelectedConversationId(null);
         setCurrentPendingConversation(null);
       }
     }
-  }, [deepLinkedConversationId, selectedConversationId, setSelectedConversationId, setCurrentPendingConversation]);
+  }, [deepLinkedConversationId, setSelectedConversationId, setCurrentPendingConversation]);
 
   // 3. Mark conversation read
   const markAsRead = React.useCallback(
@@ -703,9 +709,15 @@ function ConversationsContent() {
                 setUnreadMessagesCount((count) => Math.max(0, count - unreadToDeduct));
               }
               updateConversationUnread(id, 0);
+              const wasInChat = Boolean(selectedConversationId);
               setSelectedConversationId(id);
               setCurrentPendingConversation(null);
-              router.replace(`/conversations?conversationId=${id}`);
+              if (wasInChat) {
+                router.replace(`/conversations?conversationId=${id}`);
+              } else {
+                pushedHistoryFromListRef.current = true;
+                router.push(`/conversations?conversationId=${id}`);
+              }
             }}
             isLoading={isLoadingConversations}
           />
@@ -740,7 +752,12 @@ function ConversationsContent() {
             onBack={() => {
               setSelectedConversationId(null);
               setCurrentPendingConversation(null);
-              router.replace("/conversations");
+              if (pushedHistoryFromListRef.current) {
+                pushedHistoryFromListRef.current = false;
+                router.back();
+              } else {
+                router.replace("/conversations");
+              }
             }}
             error={error}
             submissionError={submissionError}
