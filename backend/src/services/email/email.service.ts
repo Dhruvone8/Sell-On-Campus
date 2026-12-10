@@ -14,9 +14,18 @@ import {
 export const UNREAD_REMINDER_DELAY_MS = 2 * 60 * 60 * 1000; // 2 hours
 export const UNREAD_REMINDER_COOLDOWN_MS = 24 * 60 * 60 * 1000; // 24 hours
 
+export type UnreadReminderSendAttempt = {
+    email: string;
+    recipientName: string;
+    senderName: string;
+    listingTitle: string;
+    unreadCount: number;
+};
+
 export interface UnreadMessageReminderPayload {
     conversationId: string;
     recipientId: string;
+    sendAttempt?: UnreadReminderSendAttempt;
 }
 
 export function getUnreadReminderDedupeKey(conversationId: string, recipientId: string): string {

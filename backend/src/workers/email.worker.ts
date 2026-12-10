@@ -7,6 +7,7 @@ import {
     sendWelcomeEmail,
     UNREAD_REMINDER_COOLDOWN_MS,
     type UnreadMessageReminderPayload,
+    type UnreadReminderSendAttempt,
 } from "../services/email/email.service.js";
 
 interface EmailJobData {
@@ -17,83 +18,119 @@ interface EmailJobResult {
     outcome: "sent" | "cancelled";
 }
 
-async function cancelUnreadReminder(outboxId: string): Promise<EmailJobResult> {
-    await prisma.emailOutbox.updateMany({
-        where: {
-            id: outboxId,
-            status: { not: "SENT" },
-        },
-        data: {
-            status: "CANCELLED",
-        },
-    });
-    return { outcome: "cancelled" };
-}
-
 async function processUnreadMessageReminder(
     outboxId: string,
     payload: Partial<UnreadMessageReminderPayload> | null
 ): Promise<EmailJobResult> {
     if (!payload?.conversationId || !payload?.recipientId) {
-        return cancelUnreadReminder(outboxId);
+        await prisma.emailOutbox.updateMany({
+            where: { id: outboxId, status: { not: "SENT" } },
+            data: { status: "CANCELLED" },
+        });
+        return { outcome: "cancelled" };
     }
 
-    const conversation = await prisma.conversation.findUnique({
-        where: { id: payload.conversationId },
-        select: {
-            id: true,
-            buyerId: true,
-            sellerId: true,
-            listing: { select: { title: true } },
-            buyer: { select: { id: true, name: true, email: true, status: true } },
-            seller: { select: { id: true, name: true, email: true, status: true } },
-            participants: {
-                where: { userId: payload.recipientId },
-                select: { id: true, lastReadSequence: true, lastUnreadEmailSentAt: true },
-            },
-        },
-    });
+    const { conversationId, recipientId } = payload;
 
-    const isBuyer = conversation?.buyerId === payload.recipientId;
-    const isSeller = conversation?.sellerId === payload.recipientId;
-    const participant = conversation?.participants[0];
-    if (!conversation || (!isBuyer && !isSeller) || !participant) {
-        return cancelUnreadReminder(outboxId);
-    }
+    // If an immutable send snapshot already exists from a prior attempt, replay it directly
+    // (fixes Resend 409 idempotency mismatches and recovers SENT + cooldown if DB write failed)
+    let sendAttempt: UnreadReminderSendAttempt | undefined = payload.sendAttempt;
 
-    const recipient = isBuyer ? conversation.buyer : conversation.seller;
-    const sender = isBuyer ? conversation.seller : conversation.buyer;
-    const cooldownCutoff = new Date(Date.now() - UNREAD_REMINDER_COOLDOWN_MS);
+    if (!sendAttempt) {
+        const decision = await prisma.$transaction(async (tx) => {
+            // Serialize with createMessage and markConversationRead so unread count & cancellation are atomic
+            await tx.$executeRaw`SELECT 1 FROM "Conversation" WHERE id = ${conversationId} FOR UPDATE`;
 
-    if (
-        recipient.status !== "ACTIVE" ||
-        (participant.lastUnreadEmailSentAt && participant.lastUnreadEmailSentAt > cooldownCutoff)
-    ) {
-        return cancelUnreadReminder(outboxId);
-    }
+            const conversation = await tx.conversation.findUnique({
+                where: { id: conversationId },
+                select: {
+                    id: true,
+                    buyerId: true,
+                    sellerId: true,
+                    listing: { select: { title: true } },
+                    buyer: { select: { id: true, name: true, email: true, status: true } },
+                    seller: { select: { id: true, name: true, email: true, status: true } },
+                    participants: {
+                        where: { userId: recipientId },
+                        select: { id: true, lastReadSequence: true, lastUnreadEmailSentAt: true },
+                    },
+                },
+            });
 
-    const [pushCount, unreadCount] = await Promise.all([
-        prisma.pushSubscription.count({ where: { userId: recipient.id } }),
-        prisma.message.count({
-            where: {
-                conversationId: conversation.id,
-                senderId: sender.id,
-                sequence: { gt: participant.lastReadSequence },
-            },
-        }),
-    ]);
+            const isBuyer = conversation?.buyerId === recipientId;
+            const isSeller = conversation?.sellerId === recipientId;
+            const participant = conversation?.participants[0];
 
-    if (pushCount > 0 || unreadCount === 0) {
-        return cancelUnreadReminder(outboxId);
+            const cancel = async () => {
+                await tx.emailOutbox.updateMany({
+                    where: { id: outboxId, status: { not: "SENT" } },
+                    data: { status: "CANCELLED" },
+                });
+                return { status: "cancelled" as const };
+            };
+
+            if (!conversation || (!isBuyer && !isSeller) || !participant) {
+                return cancel();
+            }
+
+            const recipient = isBuyer ? conversation.buyer : conversation.seller;
+            const sender = isBuyer ? conversation.seller : conversation.buyer;
+            const cooldownCutoff = new Date(Date.now() - UNREAD_REMINDER_COOLDOWN_MS);
+
+            if (
+                recipient.status !== "ACTIVE" ||
+                (participant.lastUnreadEmailSentAt && participant.lastUnreadEmailSentAt > cooldownCutoff)
+            ) {
+                return cancel();
+            }
+
+            const [pushCount, unreadCount] = await Promise.all([
+                tx.pushSubscription.count({ where: { userId: recipient.id } }),
+                tx.message.count({
+                    where: {
+                        conversationId: conversation.id,
+                        senderId: sender.id,
+                        sequence: { gt: participant.lastReadSequence },
+                    },
+                }),
+            ]);
+
+            if (pushCount > 0 || unreadCount === 0) {
+                return cancel();
+            }
+
+            const snapshot: UnreadReminderSendAttempt = {
+                email: recipient.email,
+                recipientName: recipient.name,
+                senderName: sender.name,
+                listingTitle: conversation.listing.title,
+                unreadCount,
+            };
+
+            await tx.emailOutbox.update({
+                where: { id: outboxId },
+                data: {
+                    payload: {
+                        conversationId,
+                        recipientId,
+                        sendAttempt: snapshot,
+                    },
+                },
+            });
+
+            return { status: "ready" as const, snapshot };
+        });
+
+        if (decision.status === "cancelled") {
+            return { outcome: "cancelled" };
+        }
+
+        sendAttempt = decision.snapshot;
     }
 
     await sendUnreadMessageReminderEmail({
-        email: recipient.email,
-        recipientName: recipient.name,
-        senderName: sender.name,
-        listingTitle: conversation.listing.title,
-        unreadCount,
-        conversationId: conversation.id,
+        ...sendAttempt,
+        conversationId,
         idempotencyKey: `unread-reminder-${outboxId}`,
     });
 
@@ -103,8 +140,8 @@ async function processUnreadMessageReminder(
             where: { id: outboxId },
             data: { status: "SENT", sentAt, attempts: { increment: 1 }, lastError: null },
         }),
-        prisma.conversationParticipant.update({
-            where: { id: participant.id },
+        prisma.conversationParticipant.updateMany({
+            where: { conversationId, userId: recipientId },
             data: { lastUnreadEmailSentAt: sentAt },
         }),
     ]);

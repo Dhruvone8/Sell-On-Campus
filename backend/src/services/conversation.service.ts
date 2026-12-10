@@ -494,80 +494,82 @@ export async function getUserConversations(userId: string, limit: number, cursor
 }
 
 export async function markConversationRead(conversationId: string, userId: string, lastReadSequence: number) {
-    const conversation = await prisma.conversation.findUnique({
-        where: {
-            id: conversationId,
-        },
-        select: {
-            id: true,
-            messageSequence: true,
-            sellerId: true,
-            buyerId: true
-        },
-    });
+    const result = await prisma.$transaction(async (tx) => {
+        // Serialize with createMessage and email worker so read/cancel checks see committed sequence
+        await tx.$executeRaw`SELECT 1 FROM "Conversation" WHERE id = ${conversationId} FOR UPDATE`;
 
-    if (!conversation) {
-        throw new AppError("Conversation not found", 404);
-    }
-
-    const participant = await prisma.conversationParticipant.findUnique({
-        where: {
-            conversationId_userId: {
-                conversationId: conversation.id,
-                userId,
+        const conversation = await tx.conversation.findUnique({
+            where: { id: conversationId },
+            select: {
+                id: true,
+                messageSequence: true,
+                sellerId: true,
+                buyerId: true,
             },
-        },
+        });
 
-        select: {
-            id: true,
-            lastReadSequence: true,
-        },
+        if (!conversation) {
+            throw new AppError("Conversation not found", 404);
+        }
+
+        const participant = await tx.conversationParticipant.findUnique({
+            where: {
+                conversationId_userId: {
+                    conversationId: conversation.id,
+                    userId,
+                },
+            },
+            select: {
+                id: true,
+                lastReadSequence: true,
+            },
+        });
+
+        if (!participant) {
+            throw new AppError("You are not a participant in this conversation", 403);
+        }
+
+        if (lastReadSequence > conversation.messageSequence) {
+            throw new AppError("Cannot mark messages as read before they exist", 400);
+        }
+
+        if (lastReadSequence < participant.lastReadSequence) {
+            throw new AppError("Read sequence cannot move backwards", 400);
+        }
+
+        if (lastReadSequence === participant.lastReadSequence) {
+            return null;
+        }
+
+        const updatedParticipant = await tx.conversationParticipant.update({
+            where: { id: participant.id },
+            data: { lastReadSequence },
+        });
+
+        if (lastReadSequence >= conversation.messageSequence) {
+            await tx.emailOutbox.updateMany({
+                where: {
+                    type: "UNREAD_MESSAGE_REMINDER",
+                    dedupeKey: getUnreadReminderDedupeKey(conversation.id, userId),
+                    status: "PENDING",
+                },
+                data: { status: "CANCELLED" },
+            });
+        }
+
+        return {
+            updatedParticipant,
+            otherUserId: conversation.buyerId === userId ? conversation.sellerId : conversation.buyerId,
+        };
     });
 
-    if (!participant) {
-        throw new AppError("You are not a participant in this conversation", 403);
-    }
-
-    if (lastReadSequence > conversation.messageSequence) {
-        throw new AppError("Cannot mark messages as read before they exist", 400);
-    }
-
-    if (lastReadSequence < participant.lastReadSequence) {
-        throw new AppError("Read sequence cannot move backwards", 400,);
-    }
-
-    if (lastReadSequence === participant.lastReadSequence) {
+    if (!result) {
         return;
     }
 
-    const updatedParticipant = await prisma.conversationParticipant.update({
-        where: {
-            id: participant.id,
-        },
+    sendToUser(result.otherUserId, { type: "conversation:read", data: { conversationId, lastReadSequence } });
 
-        data: {
-            lastReadSequence
-        },
-    });
-
-    if (lastReadSequence >= conversation.messageSequence) {
-        await prisma.emailOutbox.updateMany({
-            where: {
-                type: "UNREAD_MESSAGE_REMINDER",
-                dedupeKey: getUnreadReminderDedupeKey(conversation.id, userId),
-                status: "PENDING",
-            },
-            data: {
-                status: "CANCELLED",
-            },
-        });
-    }
-
-    const otherUserId = conversation.buyerId === userId ? conversation.sellerId : conversation.buyerId;
-
-    sendToUser(otherUserId, { type: "conversation:read", data: { conversationId, lastReadSequence } });
-
-    return updatedParticipant;
+    return result.updatedParticipant;
 }
 
 export async function getConversationById(conversationId: string, userId: string) {
