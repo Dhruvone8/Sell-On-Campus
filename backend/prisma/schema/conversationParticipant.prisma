@@ -7,7 +7,8 @@ model ConversationParticipant {
   userId String
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  lastReadSequence Int @default(0)
+  lastReadSequence      Int       @default(0)
+  lastUnreadEmailSentAt DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

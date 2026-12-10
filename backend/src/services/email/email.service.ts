@@ -8,11 +8,39 @@ import {
     renderListingRemovalEmail,
     renderAccountSuspensionEmail,
     renderReportAlertEmail,
+    renderUnreadMessageReminderEmail,
 } from "./templates/index.js";
+
+export const UNREAD_REMINDER_DELAY_MS = 2 * 60 * 60 * 1000; // 2 hours
+export const UNREAD_REMINDER_COOLDOWN_MS = 24 * 60 * 60 * 1000; // 24 hours
+
+export type UnreadReminderSendAttempt = {
+    email: string;
+    recipientName: string;
+    senderName: string;
+    listingTitle: string;
+    unreadCount: number;
+};
+
+export interface UnreadMessageReminderPayload {
+    conversationId: string;
+    recipientId: string;
+    sendAttempt?: UnreadReminderSendAttempt;
+}
+
+export function getUnreadReminderDedupeKey(conversationId: string, recipientId: string): string {
+    return `unread:${conversationId}:${recipientId}`;
+}
 
 const resend = new Resend(process.env.RESEND_API_KEY);
 
 const FROM_ADDRESS = process.env.SMTP_FROM || "SellOnCampus <noreply@selloncampus.site>";
+const LOGO_ATTACHMENT: EmailAttachment = {
+    filename: "logo.png",
+    content: LOGO_IMAGE_BUFFER,
+    contentId: "selloncampus-logo",
+    contentType: "image/png",
+};
 
 export interface EmailAttachment {
     filename: string;
@@ -107,12 +135,29 @@ export async function sendWelcomeEmail(email: string, name: string, idempotencyK
 
     const { subject, text, html } = renderWelcomeEmail({ firstName, marketplaceUrl });
 
-    await sendEmail(email, subject, text, html, [
-        {
-            filename: "logo.png",
-            content: LOGO_IMAGE_BUFFER,
-            contentId: "selloncampus-logo",
-            contentType: "image/png",
-        },
-    ], idempotencyKey);
+    await sendEmail(email, subject, text, html, [LOGO_ATTACHMENT], idempotencyKey);
+}
+
+export async function sendUnreadMessageReminderEmail(params: {
+    email: string;
+    recipientName: string;
+    senderName: string;
+    listingTitle: string;
+    unreadCount: number;
+    conversationId: string;
+    idempotencyKey?: string;
+}) {
+    const recipientFirstName = params.recipientName.trim().split(/\s+/)[0] || "Student";
+    const marketplaceUrl = (process.env.FRONTEND_URL || "https://selloncampus.site").replace(/\/+$/, "");
+
+    const { subject, text, html } = renderUnreadMessageReminderEmail({
+        recipientFirstName,
+        senderName: params.senderName,
+        listingTitle: params.listingTitle,
+        unreadCount: params.unreadCount,
+        conversationUrl: `${marketplaceUrl}/conversations?conversationId=${params.conversationId}`,
+        notificationsUrl: `${marketplaceUrl}/notifications?action=enable-push`,
+    });
+
+    await sendEmail(params.email, subject, text, html, [LOGO_ATTACHMENT], params.idempotencyKey);
 }

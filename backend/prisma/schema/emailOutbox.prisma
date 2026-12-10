@@ -1,5 +1,6 @@
 enum EmailType {
   WELCOME_EMAIL
+  UNREAD_MESSAGE_REMINDER
 }
 
 enum EmailStatus {
@@ -7,6 +8,7 @@ enum EmailStatus {
   DISPATCHED
   SENT
   FAILED
+  CANCELLED
 }
 
 model EmailOutbox {
@@ -22,6 +24,9 @@ model EmailOutbox {
   attempts  Int     @default(0)
   lastError String?
 
+  scheduledFor DateTime?
+  dedupeKey    String?
+
   dispatchedAt DateTime?
   sentAt       DateTime?
 
@@ -29,5 +34,7 @@ model EmailOutbox {
   updatedAt DateTime @updatedAt
 
   @@index([status, createdAt])
+  @@index([status, scheduledFor])
+  @@index([dedupeKey, status])
   @@index([userId])
 }
