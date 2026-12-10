@@ -76,6 +76,12 @@ function ConversationsContent() {
     deepLinkedConversationIdRef.current = deepLinkedConversationId;
   }, [deepLinkedConversationId]);
 
+  // Tracks whether the current chat was opened from the /conversations list (so onBack can pop history cleanly)
+  const pushedHistoryFromListRef = React.useRef(false);
+  // Incremented on every navigation change so stale background refreshes cannot restore old selections
+  const navigationEpochRef = React.useRef(0);
+  const prevDeepLinkedIdRef = React.useRef(deepLinkedConversationId);
+
   // 1. Fetch current user profile to determine currentUserId
   React.useEffect(() => {
     let isMounted = true;
@@ -114,6 +120,7 @@ function ConversationsContent() {
     // If logout fires while we're waiting, the generation will have incremented
     // and every post-await guard below will bail out before writing stale data.
     const gen = useAuthStore.getState().sessionGeneration;
+    const navEpoch = navigationEpochRef.current;
 
     try {
       setError(null);
@@ -148,6 +155,13 @@ function ConversationsContent() {
       // Determine which conversation is or will be active without stale closure
       const currentSelectedId = useInboxStore.getState().selectedConversationId;
       const targetParamId = targetIdOverride ?? deepLinkedConversationIdRef.current;
+      const hasNavigationChanged = () =>
+        navigationEpochRef.current !== navEpoch ||
+        (targetIdOverride === undefined && deepLinkedConversationIdRef.current !== targetParamId);
+      const isTargetStillActive = () =>
+        Boolean(targetParamId) &&
+        (targetIdOverride !== undefined || deepLinkedConversationIdRef.current === targetParamId) &&
+        useInboxStore.getState().selectedConversationId === targetParamId;
 
       let targetSelectedId: string | null = null;
       if (targetParamId) {
@@ -180,8 +194,10 @@ function ConversationsContent() {
       if (targetParamId) {
         const inList = sanitizedList.find((c) => c.id === targetParamId);
         if (inList) {
-          setSelectedConversationId(targetParamId);
-          setCurrentPendingConversation(null);
+          if (isTargetStillActive()) {
+            setSelectedConversationId(targetParamId);
+            setCurrentPendingConversation(null);
+          }
         } else {
           // Fetch single conversation details so user can start chatting
           try {
@@ -203,16 +219,27 @@ function ConversationsContent() {
               if (useAuthStore.getState().sessionGeneration !== gen) return;
 
               if (singleData.conversation) {
+                const stillActive = isTargetStillActive();
+
                 if (singleData.conversation.lastMessage) {
-                  upsertConversation({ ...singleData.conversation, unreadCount: 0 });
-                  setCurrentPendingConversation(null);
-                } else {
+                  upsertConversation(
+                    stillActive
+                      ? { ...singleData.conversation, unreadCount: 0 }
+                      : singleData.conversation
+                  );
+                  if (stillActive) {
+                    setCurrentPendingConversation(null);
+                  }
+                } else if (stillActive) {
                   // Keep empty conversation out of list, but active in message panel
                   setCurrentPendingConversation(singleData.conversation);
                 }
-                setSelectedConversationId(targetParamId);
+
+                if (stillActive) {
+                  setSelectedConversationId(targetParamId);
+                }
               }
-            } else {
+            } else if (isTargetStillActive()) {
               setSelectedConversationId(
                 sanitizedList.length > 0 && typeof window !== "undefined" && window.innerWidth >= 768
                   ? sanitizedList[0].id
@@ -222,24 +249,28 @@ function ConversationsContent() {
             }
           } catch {
             if (useAuthStore.getState().sessionGeneration !== gen) return;
-            setSelectedConversationId(
-              sanitizedList.length > 0 && typeof window !== "undefined" && window.innerWidth >= 768
-                ? sanitizedList[0].id
-                : null
-            );
-            setCurrentPendingConversation(null);
+            if (isTargetStillActive()) {
+              setSelectedConversationId(
+                sanitizedList.length > 0 && typeof window !== "undefined" && window.innerWidth >= 768
+                  ? sanitizedList[0].id
+                  : null
+              );
+              setCurrentPendingConversation(null);
+            }
           }
         }
-      } else if (sanitizedList.length > 0 && typeof window !== "undefined" && window.innerWidth >= 768) {
-        setSelectedConversationId(
-          currentSelectedId && sanitizedList.some((c) => c.id === currentSelectedId)
-            ? currentSelectedId
-            : sanitizedList[0].id
-        );
-        setCurrentPendingConversation(null);
-      } else if (typeof window !== "undefined" && window.innerWidth < 768 && !currentSelectedId) {
-        setSelectedConversationId(null);
-        setCurrentPendingConversation(null);
+      } else if (!hasNavigationChanged()) {
+        if (sanitizedList.length > 0 && typeof window !== "undefined" && window.innerWidth >= 768) {
+          setSelectedConversationId(
+            currentSelectedId && sanitizedList.some((c) => c.id === currentSelectedId)
+              ? currentSelectedId
+              : sanitizedList[0].id
+          );
+          setCurrentPendingConversation(null);
+        } else if (typeof window !== "undefined" && window.innerWidth < 768 && !currentSelectedId) {
+          setSelectedConversationId(null);
+          setCurrentPendingConversation(null);
+        }
       }
     } catch (err: unknown) {
       if (useAuthStore.getState().sessionGeneration !== gen) return;
@@ -283,22 +314,30 @@ function ConversationsContent() {
     };
   }, [isAuthLoading, isAuthenticated, fetchConversations, setIsLoadingConversations]);
 
-  // 2b. Synchronize active selection when URL deep link changes (without refetching list)
+  // 2b. Synchronize active selection when URL deep link changes (one-way: URL -> store)
   React.useEffect(() => {
+    if (prevDeepLinkedIdRef.current !== deepLinkedConversationId) {
+      prevDeepLinkedIdRef.current = deepLinkedConversationId;
+      navigationEpochRef.current += 1;
+    }
+
+    const currentSelectedId = useInboxStore.getState().selectedConversationId;
+
     if (deepLinkedConversationId) {
-      if (selectedConversationId !== deepLinkedConversationId) {
+      if (currentSelectedId !== deepLinkedConversationId) {
         setSelectedConversationId(deepLinkedConversationId);
         setCurrentPendingConversation(null);
       }
     } else {
+      pushedHistoryFromListRef.current = false;
       // URL has no conversation query param (e.g. user navigated back to /conversations)
       // On mobile screens, deselect so the conversation list is visible
-      if (typeof window !== "undefined" && window.innerWidth < 768 && selectedConversationId) {
+      if (typeof window !== "undefined" && window.innerWidth < 768 && currentSelectedId) {
         setSelectedConversationId(null);
         setCurrentPendingConversation(null);
       }
     }
-  }, [deepLinkedConversationId, selectedConversationId, setSelectedConversationId, setCurrentPendingConversation]);
+  }, [deepLinkedConversationId, setSelectedConversationId, setCurrentPendingConversation]);
 
   // 3. Mark conversation read
   const markAsRead = React.useCallback(
@@ -703,9 +742,17 @@ function ConversationsContent() {
                 setUnreadMessagesCount((count) => Math.max(0, count - unreadToDeduct));
               }
               updateConversationUnread(id, 0);
+              const isQueryFreeInboxList =
+                !deepLinkedConversationId && searchParams.toString() === "";
+              navigationEpochRef.current += 1;
               setSelectedConversationId(id);
               setCurrentPendingConversation(null);
-              router.replace(`/conversations?conversationId=${id}`);
+              if (isQueryFreeInboxList) {
+                pushedHistoryFromListRef.current = true;
+                router.push(`/conversations?conversationId=${id}`);
+              } else {
+                router.replace(`/conversations?conversationId=${id}`);
+              }
             }}
             isLoading={isLoadingConversations}
           />
@@ -738,9 +785,15 @@ function ConversationsContent() {
               setEditingMessage(null);
             }}
             onBack={() => {
+              navigationEpochRef.current += 1;
               setSelectedConversationId(null);
               setCurrentPendingConversation(null);
-              router.replace("/conversations");
+              if (pushedHistoryFromListRef.current) {
+                pushedHistoryFromListRef.current = false;
+                router.back();
+              } else {
+                router.replace("/conversations");
+              }
             }}
             error={error}
             submissionError={submissionError}
