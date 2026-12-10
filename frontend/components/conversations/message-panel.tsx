@@ -5,6 +5,7 @@ import { ConversationItemData } from "./conversation-item";
 import { ListingContextHeader } from "./listing-context-header";
 import { MessageBubble } from "./message-bubble";
 import { MessageInput } from "./message-input";
+import { PushNudgeBanner } from "./push-nudge-banner";
 import { MessageSquare, Loader2, AlertCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -276,6 +277,9 @@ export function MessagePanel({
           </>
         )}
       </div>
+
+      {/* 2b. In-chat Web Push Notification Nudge */}
+      <PushNudgeBanner otherUserName={conversation.otherUser.name} />
 
       {/* 3. Bottom Composer Bar */}
       <MessageInput
