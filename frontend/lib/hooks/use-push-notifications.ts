@@ -12,12 +12,15 @@ import {
   deleteSubscriptionFromServer,
 } from "@/lib/push";
 
+const PUSH_SUBSCRIPTION_SYNC_EVENT = "soc:push-subscription-changed";
+
 export function usePushNotifications() {
   const { isAuthenticated } = useAuth();
 
   const [isSupported, setIsSupported] = React.useState(false);
   const [permission, setPermission] = React.useState<NotificationPermission>("default");
   const [isSubscribed, setIsSubscribed] = React.useState(false);
+  const [isChecking, setIsChecking] = React.useState(true);
   const [isLoading, setIsLoading] = React.useState(false);
 
   // Separate counters for background status checks vs user actions
@@ -40,8 +43,21 @@ export function usePushNotifications() {
     };
 
     authSyncChannel?.addEventListener("message", handleSyncMessage);
+
+    const handleLocalSubscriptionSync = (event: Event) => {
+      const detail = (event as CustomEvent<{ isSubscribed: boolean; permission?: NotificationPermission }>).detail;
+      if (!detail) return;
+      setIsSubscribed(detail.isSubscribed);
+      setIsChecking(false);
+      if (detail.permission) {
+        setPermission(detail.permission);
+      }
+    };
+    window.addEventListener(PUSH_SUBSCRIPTION_SYNC_EVENT, handleLocalSubscriptionSync);
+
     return () => {
       authSyncChannel?.removeEventListener("message", handleSyncMessage);
+      window.removeEventListener(PUSH_SUBSCRIPTION_SYNC_EVENT, handleLocalSubscriptionSync);
     };
   }, []);
 
@@ -55,7 +71,10 @@ export function usePushNotifications() {
 
     setIsSupported(supported);
 
-    if (!supported) return;
+    if (!supported) {
+      Promise.resolve().then(() => setIsChecking(false));
+      return;
+    }
 
     setPermission(Notification.permission);
 
@@ -94,6 +113,10 @@ export function usePushNotifications() {
         if (checkIdRef.current === currentCheckId) {
           console.error("[Push] Error checking subscription status:", err);
         }
+      } finally {
+        if (checkIdRef.current === currentCheckId) {
+          setIsChecking(false);
+        }
       }
     }
 
@@ -101,6 +124,8 @@ export function usePushNotifications() {
     registerServiceWorker().then((reg) => {
       if (reg) {
         checkSubscription();
+      } else {
+        setIsChecking(false);
       }
     });
   }, [isAuthenticated]);
@@ -227,6 +252,12 @@ export function usePushNotifications() {
 
       if (saved) {
         setIsSubscribed(true);
+        setIsChecking(false);
+        window.dispatchEvent(
+          new CustomEvent(PUSH_SUBSCRIPTION_SYNC_EVENT, {
+            detail: { isSubscribed: true, permission: "granted" as NotificationPermission },
+          })
+        );
         toast.success("Push notifications enabled!");
         return true;
       } else {
@@ -266,6 +297,11 @@ export function usePushNotifications() {
 
       if (actionIdRef.current === currentActionId) {
         setIsSubscribed(false);
+        window.dispatchEvent(
+          new CustomEvent(PUSH_SUBSCRIPTION_SYNC_EVENT, {
+            detail: { isSubscribed: false },
+          })
+        );
         toast.success("Push notifications disabled.");
       }
       return true;
@@ -284,6 +320,7 @@ export function usePushNotifications() {
     isSupported,
     permission,
     isSubscribed,
+    isChecking,
     isLoading,
     subscribe,
     unsubscribe,
