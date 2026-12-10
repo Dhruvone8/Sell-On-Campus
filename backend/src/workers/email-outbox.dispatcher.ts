@@ -1,5 +1,6 @@
 import { prisma } from "../lib/prisma.js";
 import { emailQueue } from "../lib/queue/email.queue.js";
+import type { UnreadMessageReminderPayload } from "../services/email/email.service.js";
 
 const BATCH_SIZE = 20;
 const POLL_INTERVAL = 5000;
@@ -11,9 +12,14 @@ let isDispatching = false;
 let tickCount = 0;
 
 async function dispatchPendingEmails() {
+    const now = new Date();
     const pendingEmails = await prisma.emailOutbox.findMany({
         where: {
             status: "PENDING",
+            OR: [
+                { scheduledFor: null },
+                { scheduledFor: { lte: now } },
+            ],
         },
         orderBy: {
             createdAt: "asc",
@@ -77,25 +83,26 @@ async function reconcileStaleDispatchedEmails() {
 
                 if (!job) {
                     // Job is not in BullMQ (lost in Redis, crash, or eviction)
-                    // First check if the user already received the email
-                    const user = await prisma.user.findUnique({
-                        where: { id: email.userId },
-                        select: { welcomeEmailSentAt: true },
-                    });
-
-                    if (user?.welcomeEmailSentAt) {
-                        console.log(`[EmailDispatcher] User ${email.userId} already received welcome email. Marking outbox as SENT.`);
-                        await prisma.emailOutbox.update({
-                            where: { id: email.id },
-                            data: {
-                                status: "SENT",
-                                sentAt: user.welcomeEmailSentAt,
-                            },
+                    if (email.type === "WELCOME_EMAIL") {
+                        const user = await prisma.user.findUnique({
+                            where: { id: email.userId },
+                            select: { welcomeEmailSentAt: true },
                         });
-                        continue;
+
+                        if (user?.welcomeEmailSentAt) {
+                            console.log(`[EmailDispatcher] User ${email.userId} already received welcome email. Marking outbox as SENT.`);
+                            await prisma.emailOutbox.update({
+                                where: { id: email.id },
+                                data: {
+                                    status: "SENT",
+                                    sentAt: user.welcomeEmailSentAt,
+                                },
+                            });
+                            continue;
+                        }
                     }
 
-                    // Otherwise, re-queue the missing job
+                    // Re-queue missing job (UNREAD_MESSAGE_REMINDER re-verifies unread/push state in worker)
                     console.warn(`[EmailDispatcher] Job ${jobId} not found in BullMQ. Re-queueing stale email ${email.id}...`);
 
                     await emailQueue.add(
@@ -129,7 +136,7 @@ async function reconcileStaleDispatchedEmails() {
                     await prisma.emailOutbox.updateMany({
                         where: {
                             id: email.id,
-                            status: { not: "SENT" },
+                            status: { notIn: ["SENT", "CANCELLED"] },
                         },
                         data: {
                             status: "FAILED",
@@ -138,24 +145,59 @@ async function reconcileStaleDispatchedEmails() {
                         },
                     });
                 } else if (state === "completed") {
-                    // Job completed in BullMQ, but DB update to SENT was lost or interrupted
-                    console.log(`[EmailDispatcher] Job ${jobId} is completed in BullMQ. Reconciling DB status to SENT.`);
+                    // Job completed in BullMQ, but DB update was lost or interrupted
+                    const outcome = (job.returnvalue as { outcome?: string } | undefined)?.outcome;
 
-                    await prisma.$transaction([
-                        prisma.emailOutbox.update({
-                            where: { id: email.id },
-                            data: {
-                                status: "SENT",
-                                sentAt: new Date(),
-                            },
-                        }),
-                        prisma.user.update({
-                            where: { id: email.userId },
-                            data: {
-                                welcomeEmailSentAt: new Date(),
-                            },
-                        }),
-                    ]);
+                    if (email.type === "WELCOME_EMAIL") {
+                        console.log(`[EmailDispatcher] Job ${jobId} is completed in BullMQ. Reconciling DB status to SENT.`);
+                        await prisma.$transaction([
+                            prisma.emailOutbox.update({
+                                where: { id: email.id },
+                                data: {
+                                    status: "SENT",
+                                    sentAt: new Date(),
+                                },
+                            }),
+                            prisma.user.update({
+                                where: { id: email.userId },
+                                data: {
+                                    welcomeEmailSentAt: new Date(),
+                                },
+                            }),
+                        ]);
+                    } else if (email.type === "UNREAD_MESSAGE_REMINDER") {
+                        if (outcome === "cancelled") {
+                            console.log(`[EmailDispatcher] Job ${jobId} was cancelled in worker. Reconciling DB status to CANCELLED.`);
+                            await prisma.emailOutbox.updateMany({
+                                where: { id: email.id, status: { not: "SENT" } },
+                                data: { status: "CANCELLED" },
+                            });
+                        } else {
+                            console.log(`[EmailDispatcher] Job ${jobId} is completed in BullMQ. Reconciling DB status to SENT.`);
+                            const payload = email.payload as Partial<UnreadMessageReminderPayload> | null;
+                            const nowDate = new Date();
+                            await prisma.$transaction(async (tx) => {
+                                await tx.emailOutbox.update({
+                                    where: { id: email.id },
+                                    data: {
+                                        status: "SENT",
+                                        sentAt: nowDate,
+                                    },
+                                });
+                                if (payload?.conversationId && payload?.recipientId) {
+                                    await tx.conversationParticipant.updateMany({
+                                        where: {
+                                            conversationId: payload.conversationId,
+                                            userId: payload.recipientId,
+                                        },
+                                        data: {
+                                            lastUnreadEmailSentAt: nowDate,
+                                        },
+                                    });
+                                }
+                            });
+                        }
+                    }
                 } else {
                     // Job is active, waiting, or delayed; BullMQ is still managing it
                     console.log(`[EmailDispatcher] Job ${jobId} is currently in state '${state}'. Waiting...`);

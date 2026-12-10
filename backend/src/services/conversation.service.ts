@@ -3,6 +3,11 @@ import { Prisma } from "../generated/prisma/client.js";
 import { AppError } from "../lib/error.js";
 import { sendToUser } from "../websocket/websocket.manager.js";
 import { sendPushNotification } from "./push.service.js";
+import {
+    getUnreadReminderDedupeKey,
+    UNREAD_REMINDER_COOLDOWN_MS,
+    UNREAD_REMINDER_DELAY_MS,
+} from "./email/email.service.js";
 
 const EDIT_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 
@@ -175,6 +180,60 @@ export async function createMessage(conversationId: string, senderId: string, co
                 updatedAt: new Date(),
             },
         });
+
+        // Schedule a 2-hour fallback email if the recipient has no Web Push subscription and isn't in 24h cooldown
+        const dedupeKey = getUnreadReminderDedupeKey(conversation.id, recipientId);
+        const cooldownCutoff = new Date(Date.now() - UNREAD_REMINDER_COOLDOWN_MS);
+
+        const recipientParticipant = await tx.conversationParticipant.findUnique({
+            where: {
+                conversationId_userId: {
+                    conversationId: conversation.id,
+                    userId: recipientId,
+                },
+            },
+            select: {
+                lastUnreadEmailSentAt: true,
+            },
+        });
+
+        const isInCooldown = Boolean(
+            recipientParticipant?.lastUnreadEmailSentAt &&
+                recipientParticipant.lastUnreadEmailSentAt > cooldownCutoff
+        );
+
+        if (!isInCooldown) {
+            const pushCount = await tx.pushSubscription.count({
+                where: { userId: recipientId },
+            });
+
+            if (pushCount === 0) {
+                const existingReminder = await tx.emailOutbox.findFirst({
+                    where: {
+                        type: "UNREAD_MESSAGE_REMINDER",
+                        dedupeKey,
+                        status: { in: ["PENDING", "DISPATCHED"] },
+                    },
+                    select: { id: true },
+                });
+
+                if (!existingReminder) {
+                    await tx.emailOutbox.create({
+                        data: {
+                            type: "UNREAD_MESSAGE_REMINDER",
+                            status: "PENDING",
+                            userId: recipientId,
+                            dedupeKey,
+                            scheduledFor: new Date(Date.now() + UNREAD_REMINDER_DELAY_MS),
+                            payload: {
+                                conversationId: conversation.id,
+                                recipientId,
+                            },
+                        },
+                    });
+                }
+            }
+        }
 
         return { message, notification };
     });
@@ -490,6 +549,19 @@ export async function markConversationRead(conversationId: string, userId: strin
             lastReadSequence
         },
     });
+
+    if (lastReadSequence >= conversation.messageSequence) {
+        await prisma.emailOutbox.updateMany({
+            where: {
+                type: "UNREAD_MESSAGE_REMINDER",
+                dedupeKey: getUnreadReminderDedupeKey(conversation.id, userId),
+                status: "PENDING",
+            },
+            data: {
+                status: "CANCELLED",
+            },
+        });
+    }
 
     const otherUserId = conversation.buyerId === userId ? conversation.sellerId : conversation.buyerId;
 
