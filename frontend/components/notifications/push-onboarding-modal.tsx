@@ -4,12 +4,14 @@ import * as React from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Bell, Loader2, X } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
+import { useInboxStore } from "@/lib/stores/inbox.store";
 import { usePushNotifications } from "@/lib/hooks/use-push-notifications";
 
 export function PushOnboardingModal() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { isAuthenticated, isLoading: authLoading } = useAuth();
+  const selectedConversationId = useInboxStore((s) => s.selectedConversationId);
   const {
     isSupported,
     permission,
@@ -23,6 +25,8 @@ export function PushOnboardingModal() {
 
   // Check if deep-linked via email CTA (?action=enable-push)
   const isEmailAction = searchParams?.get("action") === "enable-push";
+  // Hide floating modal when a 1-on-1 chat is open (the inline chat nudge handles it)
+  const isChatOpen = Boolean(pathname?.startsWith("/conversations") && selectedConversationId);
 
   React.useEffect(() => {
     // Clear any existing timer on effect run
@@ -48,8 +52,8 @@ export function PushOnboardingModal() {
       return;
     }
 
-    // Already active or blocked in browser
-    if (isSubscribed || permission === "denied") {
+    // Already active, blocked in browser, or currently inside an open chat
+    if (isSubscribed || permission === "denied" || isChatOpen) {
       setIsVisible(false);
       return;
     }
@@ -73,7 +77,7 @@ export function PushOnboardingModal() {
         timerRef.current = null;
       }
     };
-  }, [authLoading, isAuthenticated, isSupported, isSubscribed, permission, pathname, isEmailAction]);
+  }, [authLoading, isAuthenticated, isSupported, isSubscribed, permission, pathname, isEmailAction, isChatOpen]);
 
   const handleDismiss = () => {
     if (timerRef.current) {
@@ -95,7 +99,7 @@ export function PushOnboardingModal() {
     }
   };
 
-  if (!isVisible) {
+  if (!isVisible || isChatOpen) {
     return null;
   }
 
