@@ -78,6 +78,9 @@ function ConversationsContent() {
 
   // Tracks whether the current chat was opened from the /conversations list (so onBack can pop history cleanly)
   const pushedHistoryFromListRef = React.useRef(false);
+  // Incremented on every navigation change so stale background refreshes cannot restore old selections
+  const navigationEpochRef = React.useRef(0);
+  const prevDeepLinkedIdRef = React.useRef(deepLinkedConversationId);
 
   // 1. Fetch current user profile to determine currentUserId
   React.useEffect(() => {
@@ -117,6 +120,7 @@ function ConversationsContent() {
     // If logout fires while we're waiting, the generation will have incremented
     // and every post-await guard below will bail out before writing stale data.
     const gen = useAuthStore.getState().sessionGeneration;
+    const navEpoch = navigationEpochRef.current;
 
     try {
       setError(null);
@@ -151,6 +155,9 @@ function ConversationsContent() {
       // Determine which conversation is or will be active without stale closure
       const currentSelectedId = useInboxStore.getState().selectedConversationId;
       const targetParamId = targetIdOverride ?? deepLinkedConversationIdRef.current;
+      const hasNavigationChanged = () =>
+        navigationEpochRef.current !== navEpoch ||
+        (targetIdOverride === undefined && deepLinkedConversationIdRef.current !== targetParamId);
 
       let targetSelectedId: string | null = null;
       if (targetParamId) {
@@ -183,8 +190,10 @@ function ConversationsContent() {
       if (targetParamId) {
         const inList = sanitizedList.find((c) => c.id === targetParamId);
         if (inList) {
-          setSelectedConversationId(targetParamId);
-          setCurrentPendingConversation(null);
+          if (!hasNavigationChanged()) {
+            setSelectedConversationId(targetParamId);
+            setCurrentPendingConversation(null);
+          }
         } else {
           // Fetch single conversation details so user can start chatting
           try {
@@ -208,14 +217,18 @@ function ConversationsContent() {
               if (singleData.conversation) {
                 if (singleData.conversation.lastMessage) {
                   upsertConversation({ ...singleData.conversation, unreadCount: 0 });
-                  setCurrentPendingConversation(null);
-                } else {
+                  if (!hasNavigationChanged()) {
+                    setCurrentPendingConversation(null);
+                  }
+                } else if (!hasNavigationChanged()) {
                   // Keep empty conversation out of list, but active in message panel
                   setCurrentPendingConversation(singleData.conversation);
                 }
-                setSelectedConversationId(targetParamId);
+                if (!hasNavigationChanged()) {
+                  setSelectedConversationId(targetParamId);
+                }
               }
-            } else {
+            } else if (!hasNavigationChanged()) {
               setSelectedConversationId(
                 sanitizedList.length > 0 && typeof window !== "undefined" && window.innerWidth >= 768
                   ? sanitizedList[0].id
@@ -225,24 +238,28 @@ function ConversationsContent() {
             }
           } catch {
             if (useAuthStore.getState().sessionGeneration !== gen) return;
-            setSelectedConversationId(
-              sanitizedList.length > 0 && typeof window !== "undefined" && window.innerWidth >= 768
-                ? sanitizedList[0].id
-                : null
-            );
-            setCurrentPendingConversation(null);
+            if (!hasNavigationChanged()) {
+              setSelectedConversationId(
+                sanitizedList.length > 0 && typeof window !== "undefined" && window.innerWidth >= 768
+                  ? sanitizedList[0].id
+                  : null
+              );
+              setCurrentPendingConversation(null);
+            }
           }
         }
-      } else if (sanitizedList.length > 0 && typeof window !== "undefined" && window.innerWidth >= 768) {
-        setSelectedConversationId(
-          currentSelectedId && sanitizedList.some((c) => c.id === currentSelectedId)
-            ? currentSelectedId
-            : sanitizedList[0].id
-        );
-        setCurrentPendingConversation(null);
-      } else if (typeof window !== "undefined" && window.innerWidth < 768 && !currentSelectedId) {
-        setSelectedConversationId(null);
-        setCurrentPendingConversation(null);
+      } else if (!hasNavigationChanged()) {
+        if (sanitizedList.length > 0 && typeof window !== "undefined" && window.innerWidth >= 768) {
+          setSelectedConversationId(
+            currentSelectedId && sanitizedList.some((c) => c.id === currentSelectedId)
+              ? currentSelectedId
+              : sanitizedList[0].id
+          );
+          setCurrentPendingConversation(null);
+        } else if (typeof window !== "undefined" && window.innerWidth < 768 && !currentSelectedId) {
+          setSelectedConversationId(null);
+          setCurrentPendingConversation(null);
+        }
       }
     } catch (err: unknown) {
       if (useAuthStore.getState().sessionGeneration !== gen) return;
@@ -288,6 +305,11 @@ function ConversationsContent() {
 
   // 2b. Synchronize active selection when URL deep link changes (one-way: URL -> store)
   React.useEffect(() => {
+    if (prevDeepLinkedIdRef.current !== deepLinkedConversationId) {
+      prevDeepLinkedIdRef.current = deepLinkedConversationId;
+      navigationEpochRef.current += 1;
+    }
+
     const currentSelectedId = useInboxStore.getState().selectedConversationId;
 
     if (deepLinkedConversationId) {
@@ -709,14 +731,16 @@ function ConversationsContent() {
                 setUnreadMessagesCount((count) => Math.max(0, count - unreadToDeduct));
               }
               updateConversationUnread(id, 0);
-              const wasInChat = Boolean(selectedConversationId);
+              const isQueryFreeInboxList =
+                !deepLinkedConversationId && searchParams.toString() === "";
+              navigationEpochRef.current += 1;
               setSelectedConversationId(id);
               setCurrentPendingConversation(null);
-              if (wasInChat) {
-                router.replace(`/conversations?conversationId=${id}`);
-              } else {
+              if (isQueryFreeInboxList) {
                 pushedHistoryFromListRef.current = true;
                 router.push(`/conversations?conversationId=${id}`);
+              } else {
+                router.replace(`/conversations?conversationId=${id}`);
               }
             }}
             isLoading={isLoadingConversations}
@@ -750,6 +774,7 @@ function ConversationsContent() {
               setEditingMessage(null);
             }}
             onBack={() => {
+              navigationEpochRef.current += 1;
               setSelectedConversationId(null);
               setCurrentPendingConversation(null);
               if (pushedHistoryFromListRef.current) {
