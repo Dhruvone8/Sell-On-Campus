@@ -111,7 +111,7 @@ function ConversationsContent() {
       const timer = setTimeout(() => {
         typingTimersRef.current.delete(conversationId);
         clearPeerTyping(conversationId);
-      }, 3500);
+      }, 5000);
 
       typingTimersRef.current.set(conversationId, timer);
     },

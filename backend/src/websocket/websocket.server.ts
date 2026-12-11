@@ -14,6 +14,8 @@ let wssInstance: WebSocketServer | null = null;
 
 const MAX_PARTICIPANT_CACHE_SIZE = 2000;
 const TYPING_START_RATE_LIMIT_MS = 500;
+const TYPING_BUCKET_CAPACITY = 10;
+const TYPING_BUCKET_REFILL_PER_SEC = 4;
 const MAX_WS_PAYLOAD_BYTES = 1024;
 
 // ponytail: in-memory cache assumes buyerId/sellerId are immutable and single WS node; swap for Redis if horizontally scaled
@@ -98,7 +100,10 @@ export function initializeWebSocketServer(server: Server) {
 
             addUserSocket(userId, socket);
 
-            let lastTypingStartAt = 0;
+            // Per-socket token bucket bounds overall DB/relay work (including typing:stop for invalid IDs)
+            let typingTokens = TYPING_BUCKET_CAPACITY;
+            let lastBucketRefillAt = Date.now();
+            const lastTypingStartByConversation = new Map<string, number>();
 
             socket.on("message", async (raw) => {
                 try {
@@ -127,11 +132,33 @@ export function initializeWebSocketServer(server: Server) {
                         return;
                     }
 
-                    // Rate-limit typing:start only (never drop typing:stop right after typing)
+                    const now = Date.now();
+                    const elapsedSec = (now - lastBucketRefillAt) / 1000;
+                    if (elapsedSec > 0) {
+                        typingTokens = Math.min(
+                            TYPING_BUCKET_CAPACITY,
+                            typingTokens + elapsedSec * TYPING_BUCKET_REFILL_PER_SEC
+                        );
+                        lastBucketRefillAt = now;
+                    }
+
+                    if (typingTokens < 1) return;
+
+                    // Throttle repeated typing:start refreshes per conversation; clear on typing:stop so new sessions start immediately
                     if (type === "typing:start") {
-                        const now = Date.now();
-                        if (now - lastTypingStartAt < TYPING_START_RATE_LIMIT_MS) return;
-                        lastTypingStartAt = now;
+                        const lastStartAt = lastTypingStartByConversation.get(conversationId);
+                        if (lastStartAt !== undefined && now - lastStartAt < TYPING_START_RATE_LIMIT_MS) {
+                            return;
+                        }
+                        typingTokens -= 1;
+                        if (lastTypingStartByConversation.size >= 50 && !lastTypingStartByConversation.has(conversationId)) {
+                            const oldestConv = lastTypingStartByConversation.keys().next().value;
+                            if (oldestConv) lastTypingStartByConversation.delete(oldestConv);
+                        }
+                        lastTypingStartByConversation.set(conversationId, now);
+                    } else {
+                        typingTokens -= 1;
+                        lastTypingStartByConversation.delete(conversationId);
                     }
 
                     const participants = await getConversationParticipants(conversationId);
