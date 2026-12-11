@@ -6,8 +6,10 @@ import { cn } from "@/lib/utils";
 import type { MessageData } from "./message-panel";
 
 export interface MessageInputProps {
+  conversationId?: string;
   onSendMessage: (content: string) => Promise<boolean | void>;
   onEditMessage?: (messageId: string, content: string) => Promise<boolean>;
+  onTypingChange?: (conversationId: string, isTyping: boolean) => void;
   editingMessage?: MessageData | null;
   onCancelEdit?: () => void;
   composeDraft?: string;
@@ -20,6 +22,9 @@ export interface MessageInputProps {
   isBuyer?: boolean;
 }
 
+const TYPING_THROTTLE_MS = 2000;
+const TYPING_IDLE_TIMEOUT_MS = 2500;
+
 const QUICK_PROMPTS = [
   "Is this still available?",
   "Can we meet at the campus library?",
@@ -27,8 +32,10 @@ const QUICK_PROMPTS = [
 ];
 
 export function MessageInput({
+  conversationId,
   onSendMessage,
   onEditMessage,
+  onTypingChange,
   editingMessage = null,
   onCancelEdit,
   composeDraft = "",
@@ -45,6 +52,45 @@ export function MessageInput({
   );
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
   const editingId = editingMessage?.id ?? null;
+
+  const isActivelyTypingRef = React.useRef(false);
+  const lastTypingSentAtRef = React.useRef(0);
+  const typingIdleTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onTypingChangeRef = React.useRef(onTypingChange);
+
+  React.useEffect(() => {
+    onTypingChangeRef.current = onTypingChange;
+  }, [onTypingChange]);
+
+  const stopTyping = React.useCallback(() => {
+    if (typingIdleTimerRef.current) {
+      clearTimeout(typingIdleTimerRef.current);
+      typingIdleTimerRef.current = null;
+    }
+    if (isActivelyTypingRef.current && conversationId) {
+      isActivelyTypingRef.current = false;
+      lastTypingSentAtRef.current = 0;
+      onTypingChangeRef.current?.(conversationId, false);
+    }
+  }, [conversationId]);
+
+  React.useEffect(() => () => stopTyping(), [stopTyping]);
+
+  const notifyTyping = React.useCallback(() => {
+    if (!conversationId || !onTypingChangeRef.current || Boolean(editingId)) return;
+
+    const now = Date.now();
+    if (!isActivelyTypingRef.current || now - lastTypingSentAtRef.current >= TYPING_THROTTLE_MS) {
+      isActivelyTypingRef.current = true;
+      lastTypingSentAtRef.current = now;
+      onTypingChangeRef.current(conversationId, true);
+    }
+
+    if (typingIdleTimerRef.current) {
+      clearTimeout(typingIdleTimerRef.current);
+    }
+    typingIdleTimerRef.current = setTimeout(stopTyping, TYPING_IDLE_TIMEOUT_MS);
+  }, [conversationId, editingId, stopTyping]);
 
   React.useEffect(() => {
     const el = textareaRef.current;
@@ -80,6 +126,7 @@ export function MessageInput({
       return;
     }
 
+    stopTyping();
     const result = await onSendMessage(trimmed);
     if (result === false) return;
 
@@ -109,6 +156,11 @@ export function MessageInput({
     setContent(nextValue);
     if (!isEditing) {
       onComposeDraftChange?.(nextValue);
+      if (nextValue.trim()) {
+        notifyTyping();
+      } else {
+        stopTyping();
+      }
     }
     if (submissionError) {
       onDismissSubmissionError?.();
@@ -122,6 +174,7 @@ export function MessageInput({
     setContent(prompt);
     if (!isEditing) {
       onComposeDraftChange?.(prompt);
+      notifyTyping();
     }
     if (submissionError) {
       onDismissSubmissionError?.();

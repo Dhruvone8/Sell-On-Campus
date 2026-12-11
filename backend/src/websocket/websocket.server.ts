@@ -2,7 +2,7 @@ import { WebSocketServer, WebSocket } from "ws";
 import type { Server } from "http";
 import { verifyAccessToken } from "../lib/auth/tokens.js";
 import { getAccessTokenFromCookie } from "./websocket.auth.js";
-import { addUserSocket, removeUserSocket } from "./websocket.manager.js";
+import { addUserSocket, removeUserSocket, sendToUser } from "./websocket.manager.js";
 import { isAllowedOrigin } from "../utils/origin.util.js";
 import { prisma } from "../lib/prisma.js";
 
@@ -11,6 +11,33 @@ interface AliveWebSocket extends WebSocket {
 }
 
 let wssInstance: WebSocketServer | null = null;
+
+const MAX_PARTICIPANT_CACHE_SIZE = 2000;
+const TYPING_START_RATE_LIMIT_MS = 500;
+const MAX_WS_PAYLOAD_BYTES = 1024;
+
+// ponytail: in-memory cache assumes buyerId/sellerId are immutable and single WS node; swap for Redis if horizontally scaled
+const conversationParticipantsCache = new Map<string, { buyerId: string; sellerId: string }>();
+
+async function getConversationParticipants(conversationId: string) {
+    const cached = conversationParticipantsCache.get(conversationId);
+    if (cached) return cached;
+
+    const conversation = await prisma.conversation.findUnique({
+        where: { id: conversationId },
+        select: { buyerId: true, sellerId: true },
+    });
+
+    if (!conversation) return null;
+
+    if (conversationParticipantsCache.size >= MAX_PARTICIPANT_CACHE_SIZE) {
+        const oldestKey = conversationParticipantsCache.keys().next().value;
+        if (oldestKey) conversationParticipantsCache.delete(oldestKey);
+    }
+
+    conversationParticipantsCache.set(conversationId, conversation);
+    return conversation;
+}
 
 export function initializeWebSocketServer(server: Server) {
     const wss = new WebSocketServer({ server });
@@ -70,6 +97,59 @@ export function initializeWebSocketServer(server: Server) {
             console.log("WebSocket Authenticated: ", userId);
 
             addUserSocket(userId, socket);
+
+            let lastTypingStartAt = 0;
+
+            socket.on("message", async (raw) => {
+                try {
+                    const buffer = Array.isArray(raw)
+                        ? Buffer.concat(raw)
+                        : Buffer.isBuffer(raw)
+                            ? raw
+                            : Buffer.from(raw);
+
+                    if (buffer.byteLength > MAX_WS_PAYLOAD_BYTES) return;
+
+                    let parsed: unknown;
+                    try {
+                        parsed = JSON.parse(buffer.toString("utf-8"));
+                    } catch {
+                        return;
+                    }
+
+                    if (!parsed || typeof parsed !== "object") return;
+                    const { type, data } = parsed as { type?: unknown; data?: unknown };
+                    if (type !== "typing:start" && type !== "typing:stop") return;
+                    if (!data || typeof data !== "object") return;
+
+                    const { conversationId } = data as { conversationId?: unknown };
+                    if (typeof conversationId !== "string" || !conversationId || conversationId.length > 128) {
+                        return;
+                    }
+
+                    // Rate-limit typing:start only (never drop typing:stop right after typing)
+                    if (type === "typing:start") {
+                        const now = Date.now();
+                        if (now - lastTypingStartAt < TYPING_START_RATE_LIMIT_MS) return;
+                        lastTypingStartAt = now;
+                    }
+
+                    const participants = await getConversationParticipants(conversationId);
+                    if (!participants) return;
+
+                    if (participants.buyerId !== userId && participants.sellerId !== userId) {
+                        return;
+                    }
+
+                    const peerId = participants.buyerId === userId ? participants.sellerId : participants.buyerId;
+                    sendToUser(peerId, {
+                        type,
+                        data: { conversationId, userId },
+                    });
+                } catch (err) {
+                    console.error("[WebSocket] Error handling incoming message:", err);
+                }
+            });
 
             socket.on("close", () => {
                 removeUserSocket(userId, socket);

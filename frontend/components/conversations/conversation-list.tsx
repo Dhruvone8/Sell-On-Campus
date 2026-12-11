@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 export interface ConversationListProps {
   conversations: ConversationItemData[];
   selectedId: string | null;
+  typingConversations?: Record<string, boolean>;
   onSelect: (id: string) => void;
   isLoading: boolean;
   className?: string;
@@ -17,6 +18,7 @@ export interface ConversationListProps {
 export function ConversationList({
   conversations,
   selectedId,
+  typingConversations,
   onSelect,
   isLoading,
   className,
@@ -94,6 +96,7 @@ export function ConversationList({
               key={conv.id}
               conversation={conv}
               isSelected={selectedId === conv.id}
+              isTyping={Boolean(typingConversations?.[conv.id])}
               onSelect={() => onSelect(conv.id)}
             />
           ))

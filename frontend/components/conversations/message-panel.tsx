@@ -62,6 +62,8 @@ export interface MessagePanelProps {
   submissionError?: string | null;
   onDismissSubmissionError?: () => void;
   isConnected?: boolean;
+  isPeerTyping?: boolean;
+  onTypingChange?: (conversationId: string, isTyping: boolean) => void;
   peerLastReadSequence?: number;
   initialUserLastReadSequence?: number;
   className?: string;
@@ -83,6 +85,8 @@ export function MessagePanel({
   submissionError = null,
   onDismissSubmissionError,
   isConnected,
+  isPeerTyping = false,
+  onTypingChange,
   peerLastReadSequence,
   initialUserLastReadSequence,
   className,
@@ -193,6 +197,7 @@ export function MessagePanel({
         otherUser={conversation.otherUser}
         listing={conversation.listing}
         isConnected={isConnected}
+        isTyping={isPeerTyping}
         onBack={onBack}
       />
 
@@ -284,8 +289,10 @@ export function MessagePanel({
       {/* 3. Bottom Composer Bar */}
       <MessageInput
         key={`${conversation.id}:${editingMessage?.id ?? "compose"}`}
+        conversationId={conversation.id}
         onSendMessage={onSendMessage}
         onEditMessage={onEditMessage}
+        onTypingChange={onTypingChange}
         editingMessage={editingMessage}
         onCancelEdit={onCancelEdit}
         composeDraft={composeDrafts[conversation.id] ?? ""}

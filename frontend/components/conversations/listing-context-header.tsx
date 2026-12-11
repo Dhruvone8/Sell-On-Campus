@@ -19,6 +19,7 @@ export interface ListingContextHeaderProps {
     status: string;
   };
   isConnected?: boolean;
+  isTyping?: boolean;
   onBack?: () => void;
   className?: string;
 }
@@ -42,6 +43,7 @@ export function ListingContextHeader({
   otherUser,
   listing,
   isConnected,
+  isTyping = false,
   onBack,
   className,
 }: ListingContextHeaderProps) {
@@ -105,8 +107,15 @@ export function ListingContextHeader({
               </span>
             </div>
 
-            <p className="text-[11px] text-charcoal-500 font-medium truncate">
-              Campus Marketplace Chat
+            <p
+              className={cn(
+                "text-[11px] font-medium truncate",
+                isTyping
+                  ? "text-brand-600 font-semibold animate-pulse"
+                  : "text-charcoal-500"
+              )}
+            >
+              {isTyping ? "Typing..." : "Campus Marketplace Chat"}
             </p>
           </div>
         </div>
