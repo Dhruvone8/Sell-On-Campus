@@ -37,6 +37,7 @@ export type ConversationItemData = {
 export interface ConversationItemProps {
   conversation: ConversationItemData;
   isSelected: boolean;
+  isTyping?: boolean;
   onSelect: () => void;
   className?: string;
 }
@@ -44,6 +45,7 @@ export interface ConversationItemProps {
 export function ConversationItem({
   conversation,
   isSelected,
+  isTyping = false,
   onSelect,
   className,
 }: ConversationItemProps) {
@@ -116,12 +118,18 @@ export function ConversationItem({
           <p
             className={cn(
               "text-xs truncate",
-              unreadCount > 0
-                ? "font-semibold text-charcoal-900"
-                : "text-charcoal-500 font-normal"
+              isTyping
+                ? "font-semibold text-brand-600 italic"
+                : unreadCount > 0
+                  ? "font-semibold text-charcoal-900"
+                  : "text-charcoal-500 font-normal"
             )}
           >
-            {lastMessage ? lastMessage.content : "Start the conversation..."}
+            {isTyping
+              ? "Typing..."
+              : lastMessage
+                ? lastMessage.content
+                : "Start the conversation..."}
           </p>
 
           {unreadCount > 0 && (

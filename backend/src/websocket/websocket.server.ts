@@ -2,7 +2,7 @@ import { WebSocketServer, WebSocket } from "ws";
 import type { Server } from "http";
 import { verifyAccessToken } from "../lib/auth/tokens.js";
 import { getAccessTokenFromCookie } from "./websocket.auth.js";
-import { addUserSocket, removeUserSocket } from "./websocket.manager.js";
+import { addUserSocket, removeUserSocket, sendToUser } from "./websocket.manager.js";
 import { isAllowedOrigin } from "../utils/origin.util.js";
 import { prisma } from "../lib/prisma.js";
 
@@ -11,6 +11,35 @@ interface AliveWebSocket extends WebSocket {
 }
 
 let wssInstance: WebSocketServer | null = null;
+
+const MAX_PARTICIPANT_CACHE_SIZE = 2000;
+const TYPING_START_RATE_LIMIT_MS = 500;
+const TYPING_BUCKET_CAPACITY = 10;
+const TYPING_BUCKET_REFILL_PER_SEC = 4;
+const MAX_WS_PAYLOAD_BYTES = 1024;
+
+// ponytail: in-memory cache assumes buyerId/sellerId are immutable and single WS node; swap for Redis if horizontally scaled
+const conversationParticipantsCache = new Map<string, { buyerId: string; sellerId: string }>();
+
+async function getConversationParticipants(conversationId: string) {
+    const cached = conversationParticipantsCache.get(conversationId);
+    if (cached) return cached;
+
+    const conversation = await prisma.conversation.findUnique({
+        where: { id: conversationId },
+        select: { buyerId: true, sellerId: true },
+    });
+
+    if (!conversation) return null;
+
+    if (conversationParticipantsCache.size >= MAX_PARTICIPANT_CACHE_SIZE) {
+        const oldestKey = conversationParticipantsCache.keys().next().value;
+        if (oldestKey) conversationParticipantsCache.delete(oldestKey);
+    }
+
+    conversationParticipantsCache.set(conversationId, conversation);
+    return conversation;
+}
 
 export function initializeWebSocketServer(server: Server) {
     const wss = new WebSocketServer({ server });
@@ -70,6 +99,84 @@ export function initializeWebSocketServer(server: Server) {
             console.log("WebSocket Authenticated: ", userId);
 
             addUserSocket(userId, socket);
+
+            // Per-socket token bucket bounds overall DB/relay work (including typing:stop for invalid IDs)
+            let typingTokens = TYPING_BUCKET_CAPACITY;
+            let lastBucketRefillAt = Date.now();
+            const lastTypingStartByConversation = new Map<string, number>();
+
+            socket.on("message", async (raw) => {
+                try {
+                    const buffer = Array.isArray(raw)
+                        ? Buffer.concat(raw)
+                        : Buffer.isBuffer(raw)
+                            ? raw
+                            : Buffer.from(raw);
+
+                    if (buffer.byteLength > MAX_WS_PAYLOAD_BYTES) return;
+
+                    let parsed: unknown;
+                    try {
+                        parsed = JSON.parse(buffer.toString("utf-8"));
+                    } catch {
+                        return;
+                    }
+
+                    if (!parsed || typeof parsed !== "object") return;
+                    const { type, data } = parsed as { type?: unknown; data?: unknown };
+                    if (type !== "typing:start" && type !== "typing:stop") return;
+                    if (!data || typeof data !== "object") return;
+
+                    const { conversationId } = data as { conversationId?: unknown };
+                    if (typeof conversationId !== "string" || !conversationId || conversationId.length > 128) {
+                        return;
+                    }
+
+                    const now = Date.now();
+                    const elapsedSec = (now - lastBucketRefillAt) / 1000;
+                    if (elapsedSec > 0) {
+                        typingTokens = Math.min(
+                            TYPING_BUCKET_CAPACITY,
+                            typingTokens + elapsedSec * TYPING_BUCKET_REFILL_PER_SEC
+                        );
+                        lastBucketRefillAt = now;
+                    }
+
+                    if (typingTokens < 1) return;
+
+                    // Throttle repeated typing:start refreshes per conversation; clear on typing:stop so new sessions start immediately
+                    if (type === "typing:start") {
+                        const lastStartAt = lastTypingStartByConversation.get(conversationId);
+                        if (lastStartAt !== undefined && now - lastStartAt < TYPING_START_RATE_LIMIT_MS) {
+                            return;
+                        }
+                        typingTokens -= 1;
+                        if (lastTypingStartByConversation.size >= 50 && !lastTypingStartByConversation.has(conversationId)) {
+                            const oldestConv = lastTypingStartByConversation.keys().next().value;
+                            if (oldestConv) lastTypingStartByConversation.delete(oldestConv);
+                        }
+                        lastTypingStartByConversation.set(conversationId, now);
+                    } else {
+                        typingTokens -= 1;
+                        lastTypingStartByConversation.delete(conversationId);
+                    }
+
+                    const participants = await getConversationParticipants(conversationId);
+                    if (!participants) return;
+
+                    if (participants.buyerId !== userId && participants.sellerId !== userId) {
+                        return;
+                    }
+
+                    const peerId = participants.buyerId === userId ? participants.sellerId : participants.buyerId;
+                    sendToUser(peerId, {
+                        type,
+                        data: { conversationId, userId },
+                    });
+                } catch (err) {
+                    console.error("[WebSocket] Error handling incoming message:", err);
+                }
+            });
 
             socket.on("close", () => {
                 removeUserSocket(userId, socket);

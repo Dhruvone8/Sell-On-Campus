@@ -24,7 +24,7 @@ function ConversationsContent() {
   const deepLinkedConversationId = searchParams.get("conversationId") || searchParams.get("id");
 
   const { isAuthenticated, isLoading: isAuthLoading } = useAuth();
-  const { isConnected, subscribe } = useSocket();
+  const { isConnected, subscribe, send } = useSocket();
 
   // ── Store selectors ──────────────────────────────────────────────────────
   const conversations        = useInboxStore((s) => s.conversations);
@@ -64,6 +64,8 @@ function ConversationsContent() {
   // ── Local-only UI state (not shared, stays local) ────────────────────────
   const [error, setError] = React.useState<string | null>(null);
   const [submissionError, setSubmissionError] = React.useState<string | null>(null);
+  const [typingConversations, setTypingConversations] = React.useState<Record<string, boolean>>({});
+  const typingTimersRef = React.useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
   // Keep a ref so WebSocket handlers and fetcher can read the live list and deepLinkedId without stale closures
   const conversationsRef = React.useRef<ConversationItemData[]>(conversations);
@@ -75,6 +77,61 @@ function ConversationsContent() {
   React.useEffect(() => {
     deepLinkedConversationIdRef.current = deepLinkedConversationId;
   }, [deepLinkedConversationId]);
+
+  const currentUserIdRef = React.useRef<string | null>(currentUserId);
+  React.useEffect(() => {
+    currentUserIdRef.current = currentUserId;
+  }, [currentUserId]);
+
+  const clearPeerTyping = React.useCallback((conversationId: string) => {
+    const existingTimer = typingTimersRef.current.get(conversationId);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      typingTimersRef.current.delete(conversationId);
+    }
+    setTypingConversations((prev) => {
+      if (!prev[conversationId]) return prev;
+      const next = { ...prev };
+      delete next[conversationId];
+      return next;
+    });
+  }, []);
+
+  const markPeerTyping = React.useCallback(
+    (conversationId: string) => {
+      const existingTimer = typingTimersRef.current.get(conversationId);
+      if (existingTimer) {
+        clearTimeout(existingTimer);
+      }
+
+      setTypingConversations((prev) =>
+        prev[conversationId] ? prev : { ...prev, [conversationId]: true }
+      );
+
+      const timer = setTimeout(() => {
+        typingTimersRef.current.delete(conversationId);
+        clearPeerTyping(conversationId);
+      }, 5000);
+
+      typingTimersRef.current.set(conversationId, timer);
+    },
+    [clearPeerTyping]
+  );
+
+  React.useEffect(() => {
+    const timers = typingTimersRef.current;
+    return () => {
+      timers.forEach((timer) => clearTimeout(timer));
+      timers.clear();
+    };
+  }, []);
+
+  const handleTypingChange = React.useCallback(
+    (conversationId: string, isTyping: boolean) => {
+      send(isTyping ? "typing:start" : "typing:stop", { conversationId });
+    },
+    [send]
+  );
 
   // Tracks whether the current chat was opened from the /conversations list (so onBack can pop history cleanly)
   const pushedHistoryFromListRef = React.useRef(false);
@@ -456,6 +513,10 @@ function ConversationsContent() {
       const newMsg = raw as MessageData & { conversationId: string };
       if (!newMsg || !newMsg.conversationId) return;
 
+      if (newMsg.senderId !== currentUserIdRef.current) {
+        clearPeerTyping(newMsg.conversationId);
+      }
+
       const isViewing = newMsg.conversationId === selectedConversationId;
 
       // 1. If currently viewing this conversation, append live message
@@ -519,10 +580,26 @@ function ConversationsContent() {
       updateConversationUnread(data.conversationId, 0);
     });
 
+    const unsubTypingStart = subscribe("typing:start", (raw: unknown) => {
+      const data = raw as { conversationId?: string; userId?: string };
+      if (!data?.conversationId) return;
+      if (currentUserIdRef.current && data.userId === currentUserIdRef.current) return;
+      markPeerTyping(data.conversationId);
+    });
+
+    const unsubTypingStop = subscribe("typing:stop", (raw: unknown) => {
+      const data = raw as { conversationId?: string; userId?: string };
+      if (!data?.conversationId) return;
+      if (currentUserIdRef.current && data.userId === currentUserIdRef.current) return;
+      clearPeerTyping(data.conversationId);
+    });
+
     return () => {
       unsubNewMessage();
       unsubEditedMessage();
       unsubReadReceipt();
+      unsubTypingStart();
+      unsubTypingStop();
     };
   }, [
     selectedConversationId,
@@ -536,6 +613,8 @@ function ConversationsContent() {
     upsertConversation,
     updateConversationUnread,
     setPeerLastReadSequence,
+    markPeerTyping,
+    clearPeerTyping,
   ]);
 
   // 5. Send message
@@ -734,6 +813,7 @@ function ConversationsContent() {
           <ConversationList
             conversations={conversations}
             selectedId={selectedConversationId}
+            typingConversations={typingConversations}
             onSelect={(id) => {
               // Immediately clear unread badge for the clicked conversation
               const target = conversations.find((c) => c.id === id);
@@ -799,6 +879,8 @@ function ConversationsContent() {
             submissionError={submissionError}
             onDismissSubmissionError={() => setSubmissionError(null)}
             isConnected={isConnected}
+            isPeerTyping={Boolean(selectedConversationId && typingConversations[selectedConversationId])}
+            onTypingChange={handleTypingChange}
             peerLastReadSequence={peerLastReadSequence}
             initialUserLastReadSequence={initialUserLastReadSequence}
           />
