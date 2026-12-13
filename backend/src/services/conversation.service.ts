@@ -97,7 +97,16 @@ export async function createConversation(listingId: string, buyerId: string) {
     });
 }
 
-export async function createMessage(conversationId: string, senderId: string, content: string) {
+const MESSAGE_REPLY_SELECT = {
+    id: true,
+    content: true,
+    senderId: true,
+    sequence: true,
+    editedAt: true,
+    version: true,
+} as const;
+
+export async function createMessage(conversationId: string, senderId: string, content: string, replyToId?: string) {
     const conversation = await prisma.conversation.findUnique({
         where: {
             id: conversationId,
@@ -155,12 +164,26 @@ export async function createMessage(conversationId: string, senderId: string, co
             }
         });
 
+        if (replyToId) {
+            const quotedMessage = await tx.message.findFirst({
+                where: { id: replyToId, conversationId: conversation.id },
+                select: { id: true },
+            });
+            if (!quotedMessage) {
+                throw new AppError("Replied message not found in this conversation", 404);
+            }
+        }
+
         const message = await tx.message.create({
             data: {
                 content,
                 conversationId: conversation?.id,
                 senderId,
-                sequence: updatedConversation.messageSequence
+                sequence: updatedConversation.messageSequence,
+                ...(replyToId ? { replyToId } : {}),
+            },
+            include: {
+                replyTo: { select: MESSAGE_REPLY_SELECT },
             },
         });
 
@@ -296,6 +319,10 @@ export async function getConversationMessages(conversationId: string, userId: st
                     lt: cursor,
                 },
             } : {}),
+        },
+
+        include: {
+            replyTo: { select: MESSAGE_REPLY_SELECT },
         },
 
         orderBy: {

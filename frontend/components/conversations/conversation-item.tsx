@@ -103,14 +103,26 @@ export function ConversationItem({
         </div>
 
         {/* Middle: Item context badge & price */}
-        <div className="flex items-center gap-1.5 text-[11px] text-charcoal-600">
-          <span className="inline-flex items-center gap-1 font-semibold text-brand-700 bg-brand-50/80 border border-brand-200/60 px-1.5 py-0.5 rounded-md truncate max-w-[170px]">
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-charcoal-600">
+          <span className="inline-flex items-center gap-1 font-semibold text-brand-700 bg-brand-50/80 border border-brand-200/60 px-1.5 py-0.5 rounded-md truncate max-w-[160px] min-w-0 shrink">
             <Tag className="w-2.5 h-2.5 shrink-0" />
             <span className="truncate">{listing.title}</span>
           </span>
           <span className="font-extrabold text-charcoal-800 shrink-0 font-jakarta">
             {formatPrice(listing.price)}
           </span>
+          {(listing.status === "RESERVED" || listing.status === "SOLD") && (
+            <span
+              className={cn(
+                "text-[10px] font-semibold px-1.5 py-0.5 rounded-full border shrink-0",
+                listing.status === "RESERVED"
+                  ? "bg-amber-50 text-amber-700 border-amber-200/80"
+                  : "bg-charcoal-100 text-charcoal-600 border-charcoal-200"
+              )}
+            >
+              {listing.status === "RESERVED" ? "Reserved" : "Sold"}
+            </span>
+          )}
         </div>
 
         {/* Bottom: Message snippet & unread pill */}

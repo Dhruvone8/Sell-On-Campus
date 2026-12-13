@@ -6,6 +6,7 @@ export const createConversationSchema = z.object({
 
 export const createMessageSchema = z.object({
   content: z.string().trim().min(1).max(1000),
+  replyToId: z.string().uuid().optional(),
 });
 
 export const conversationMessagesQuerySchema = z.object({

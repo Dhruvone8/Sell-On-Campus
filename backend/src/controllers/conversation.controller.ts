@@ -20,7 +20,7 @@ export async function createConversation(req: Request, res: Response) {
 export async function createMessage(req: Request, res: Response) {
     const senderId = req.userId;
     const { conversationId } = req.params;
-    const { content } = req.body;
+    const { content, replyToId } = req.body;
 
     if (typeof conversationId !== "string") {
         throw new AppError("Invalid conversation ID", 400);
@@ -30,7 +30,7 @@ export async function createMessage(req: Request, res: Response) {
         throw new AppError("Invalid sender Id", 400);
     }
 
-    const message = await createMessageService(conversationId, senderId, content);
+    const message = await createMessageService(conversationId, senderId, content, replyToId);
 
     return res.status(200).json({ message });
 }

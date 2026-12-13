@@ -16,7 +16,12 @@ model Message {
   editedAt DateTime?
   version  Int       @default(1)
 
+  replyToId String?
+  replyTo   Message?  @relation("MessageReplies", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies   Message[] @relation("MessageReplies")
+
   createdAt DateTime @default(now())
 
   @@unique([conversationId, sequence])
+  @@index([replyToId])
 }

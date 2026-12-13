@@ -3,6 +3,7 @@ import { Prisma } from "../generated/prisma/client.js";
 import { AppError } from "../lib/error.js";
 import { uploadImage, deleteImage } from "./cloudinary.service.js"
 import { getCache, setCache, deleteCache } from "../lib/cache/cache.js"
+import { sendToUser } from "../websocket/websocket.manager.js";
 
 type ListingWithRelations = Prisma.ListingGetPayload<{
     include: {
@@ -439,6 +440,28 @@ export async function updateListingStatus(listingId: string, userId: string, new
 
     await deleteCache(`listing:${listingId}`);
     await deleteCache("listings:feed:p1:l10:newest");
+
+    try {
+        const conversations = await prisma.conversation.findMany({
+            where: { listingId },
+            select: { buyerId: true },
+        });
+        const recipientIds = new Set<string>([userId]);
+        for (const conv of conversations) {
+            recipientIds.add(conv.buyerId);
+        }
+        for (const recipientId of recipientIds) {
+            sendToUser(recipientId, {
+                type: "listing:status",
+                data: {
+                    listingId,
+                    status: updatedListing.status,
+                },
+            });
+        }
+    } catch (err) {
+        console.error("[ListingService] Failed to broadcast listing:status:", err);
+    }
 
     return updatedListing;
 }

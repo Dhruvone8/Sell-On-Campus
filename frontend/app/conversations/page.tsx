@@ -32,6 +32,7 @@ function ConversationsContent() {
   const currentPendingConversation = useInboxStore((s) => s.currentPendingConversation);
   const messages             = useInboxStore((s) => s.messages);
   const editingMessage       = useInboxStore((s) => s.editingMessage);
+  const replyingToMessage    = useInboxStore((s) => s.replyingToMessage);
   const isLoadingConversations = useInboxStore((s) => s.isLoadingConversations);
   const isLoadingMessages    = useInboxStore((s) => s.isLoadingMessages);
   const isSendingMessage     = useInboxStore((s) => s.isSendingMessage);
@@ -43,6 +44,7 @@ function ConversationsContent() {
   const setIsLoadingConversations = useInboxStore((s) => s.setIsLoadingConversations);
   const updateConversationUnread  = useInboxStore((s) => s.updateConversationUnread);
   const upsertConversation        = useInboxStore((s) => s.upsertConversation);
+  const updateListingStatus       = useInboxStore((s) => s.updateListingStatus);
   const setSelectedConversationId = useInboxStore((s) => s.setSelectedConversationId);
   const setCurrentPendingConversation = useInboxStore((s) => s.setCurrentPendingConversation);
   const setMessages               = useInboxStore((s) => s.setMessages);
@@ -50,6 +52,7 @@ function ConversationsContent() {
   const updateMessage             = useInboxStore((s) => s.updateMessage);
   const updateConversationLastMessage = useInboxStore((s) => s.updateConversationLastMessage);
   const setEditingMessage         = useInboxStore((s) => s.setEditingMessage);
+  const setReplyingToMessage      = useInboxStore((s) => s.setReplyingToMessage);
   const setIsLoadingMessages      = useInboxStore((s) => s.setIsLoadingMessages);
   const setIsSendingMessage       = useInboxStore((s) => s.setIsSendingMessage);
   const setPeerLastReadSequence   = useInboxStore((s) => s.setPeerLastReadSequence);
@@ -594,12 +597,19 @@ function ConversationsContent() {
       clearPeerTyping(data.conversationId);
     });
 
+    const unsubListingStatus = subscribe("listing:status", (raw: unknown) => {
+      const data = raw as { listingId?: string; status?: string };
+      if (!data?.listingId || !data?.status) return;
+      updateListingStatus(data.listingId, data.status);
+    });
+
     return () => {
       unsubNewMessage();
       unsubEditedMessage();
       unsubReadReceipt();
       unsubTypingStart();
       unsubTypingStop();
+      unsubListingStatus();
     };
   }, [
     selectedConversationId,
@@ -612,13 +622,14 @@ function ConversationsContent() {
     updateConversationLastMessage,
     upsertConversation,
     updateConversationUnread,
+    updateListingStatus,
     setPeerLastReadSequence,
     markPeerTyping,
     clearPeerTyping,
   ]);
 
   // 5. Send message
-  const handleSendMessage = async (content: string): Promise<boolean> => {
+  const handleSendMessage = async (content: string, replyToId?: string): Promise<boolean> => {
     const targetConversationId = selectedConversationId;
     if (!targetConversationId) return false;
 
@@ -632,7 +643,7 @@ function ConversationsContent() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "include",
-          body: JSON.stringify({ content }),
+          body: JSON.stringify(replyToId ? { content, replyToId } : { content }),
         }
       );
 
@@ -680,6 +691,9 @@ function ConversationsContent() {
         upsertConversation(updatedItem);
       }
       setCurrentPendingConversation(null);
+      if (replyToId && useInboxStore.getState().replyingToMessage?.id === replyToId) {
+        setReplyingToMessage(null);
+      }
       return true;
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : "Error sending message";
@@ -864,6 +878,16 @@ function ConversationsContent() {
               setSubmissionError(null);
               setEditingMessage(null);
             }}
+            replyingToMessage={replyingToMessage}
+            onStartReply={(msg) => {
+              setSubmissionError(null);
+              setReplyingToMessage(msg);
+            }}
+            onCancelReply={() => {
+              setSubmissionError(null);
+              setReplyingToMessage(null);
+            }}
+            onListingStatusChange={updateListingStatus}
             onBack={() => {
               navigationEpochRef.current += 1;
               setSelectedConversationId(null);
