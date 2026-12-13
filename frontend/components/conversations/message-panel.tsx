@@ -6,8 +6,18 @@ import { ListingContextHeader } from "./listing-context-header";
 import { MessageBubble } from "./message-bubble";
 import { MessageInput } from "./message-input";
 import { PushNudgeBanner } from "./push-nudge-banner";
-import { MessageSquare, Loader2, AlertCircle } from "lucide-react";
+import { MessageSquare, Loader2, AlertCircle, Bookmark, CheckCircle2 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import toast from "react-hot-toast";
+
+export type ReplyToData = {
+  id: string;
+  content: string;
+  senderId: string;
+  sequence: number;
+  editedAt?: string | null;
+  version?: number;
+};
 
 export type MessageData = {
   id: string;
@@ -17,6 +27,8 @@ export type MessageData = {
   sequence: number;
   editedAt?: string | null;
   version?: number;
+  replyToId?: string | null;
+  replyTo?: ReplyToData | null;
   createdAt: string;
 };
 
@@ -52,11 +64,16 @@ export interface MessagePanelProps {
   currentUserId: string | null;
   isLoadingMessages: boolean;
   isSending: boolean;
-  onSendMessage: (content: string) => Promise<boolean | void>;
+  onSendMessage: (content: string, replyToId?: string) => Promise<boolean | void>;
   onEditMessage?: (messageId: string, content: string) => Promise<boolean>;
   editingMessage?: MessageData | null;
   onStartEdit?: (message: MessageData) => void;
   onCancelEdit?: () => void;
+  replyingToMessage?: MessageData | null;
+  onStartReply?: (message: MessageData) => void;
+  onCancelReply?: () => void;
+  onListingStatusChange?: (listingId: string, newStatus: string, updatedAt?: string) => void;
+  onLoadMessageHistory?: (targetMessageId: string) => Promise<boolean>;
   onBack?: () => void;
   error?: string | null;
   submissionError?: string | null;
@@ -80,6 +97,11 @@ export function MessagePanel({
   editingMessage = null,
   onStartEdit,
   onCancelEdit,
+  replyingToMessage = null,
+  onStartReply,
+  onCancelReply,
+  onListingStatusChange,
+  onLoadMessageHistory,
   onBack,
   error,
   submissionError = null,
@@ -99,6 +121,60 @@ export function MessagePanel({
   });
   const [composeDrafts, setComposeDrafts] = React.useState<Record<string, string>>({});
   const [now, setNow] = React.useState(() => Date.now());
+  const [highlightedMessageId, setHighlightedMessageId] = React.useState<string | null>(null);
+  const highlightTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const jumpRequestIdRef = React.useRef(0);
+
+  React.useEffect(() => {
+    jumpRequestIdRef.current += 1;
+    return () => {
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    };
+  }, [conversation?.id]);
+
+  const scrollAndHighlight = React.useCallback((messageId: string) => {
+    const el = document.getElementById(`msg-${messageId}`);
+    if (!el) return false;
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    setHighlightedMessageId(messageId);
+    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = setTimeout(() => setHighlightedMessageId(null), 2200);
+    return true;
+  }, []);
+
+  const handleScrollToMessage = React.useCallback(
+    async (messageId: string) => {
+      if (scrollAndHighlight(messageId)) return;
+
+      if (!onLoadMessageHistory) {
+        toast.error("Original message is unavailable");
+        return;
+      }
+
+      const requestId = ++jumpRequestIdRef.current;
+      try {
+        const found = await onLoadMessageHistory(messageId);
+        if (jumpRequestIdRef.current !== requestId) return;
+        if (!found) {
+          toast.error("Original message is no longer available");
+          return;
+        }
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            if (jumpRequestIdRef.current !== requestId) return;
+            if (!scrollAndHighlight(messageId)) {
+              toast.error("Original message is unavailable");
+            }
+          });
+        });
+      } catch {
+        if (jumpRequestIdRef.current === requestId) {
+          toast.error("Couldn't load older messages");
+        }
+      }
+    },
+    [onLoadMessageHistory, scrollAndHighlight]
+  );
 
   // Periodically refresh current time so the 15-minute edit action hides when expired
   React.useEffect(() => {
@@ -115,8 +191,7 @@ export function MessagePanel({
     const prev = prevScrollMetaRef.current;
 
     const switchedConversation = prev.conversationId !== convId;
-    const newMessageAppended =
-      messages.length > prev.count || (lastId !== null && lastId !== prev.lastId);
+    const newMessageAppended = lastId !== null && lastId !== prev.lastId;
 
     if (switchedConversation || newMessageAppended) {
       messagesEndRef.current?.scrollIntoView({ behavior: switchedConversation ? "auto" : "smooth" });
@@ -162,6 +237,21 @@ export function MessagePanel({
     return false;
   }, [conversation, currentUserId]);
 
+  const isSeller = React.useMemo(() => {
+    if (!conversation) return false;
+    if (conversation.isBuyer !== undefined) return !conversation.isBuyer;
+    if (currentUserId && conversation.sellerId) {
+      return currentUserId === conversation.sellerId;
+    }
+    if (currentUserId && conversation.listing?.sellerId) {
+      return currentUserId === conversation.listing.sellerId;
+    }
+    if (currentUserId && conversation.buyerId) {
+      return currentUserId !== conversation.buyerId;
+    }
+    return false;
+  }, [conversation, currentUserId]);
+
   if (!conversation) {
     return (
       <div
@@ -185,6 +275,13 @@ export function MessagePanel({
     );
   }
 
+  const getAuthorLabel = (senderId: string) => {
+    const isSelf = currentUserId
+      ? senderId === currentUserId
+      : senderId !== conversation.otherUser.id;
+    return isSelf ? "You" : conversation.otherUser.name;
+  };
+
   return (
     <div
       className={cn(
@@ -196,10 +293,42 @@ export function MessagePanel({
       <ListingContextHeader
         otherUser={conversation.otherUser}
         listing={conversation.listing}
+        isSeller={isSeller}
+        onListingStatusChange={(listingId, newStatus, updatedAt) =>
+          onListingStatusChange?.(listingId, newStatus, updatedAt)
+        }
         isConnected={isConnected}
         isTyping={isPeerTyping}
         onBack={onBack}
       />
+
+      {/* 1b. Inline Listing Status Notice */}
+      {(conversation.listing.status === "RESERVED" ||
+        conversation.listing.status === "SOLD") && (
+        <div
+          className={cn(
+            "px-3.5 sm:px-4 py-2 text-xs font-medium leading-snug border-b flex items-start sm:items-center gap-2 shrink-0 animate-in fade-in-20 duration-150",
+            conversation.listing.status === "RESERVED"
+              ? "bg-amber-50/90 border-amber-200/80 text-amber-800"
+              : "bg-charcoal-100/90 border-charcoal-200 text-charcoal-700"
+          )}
+        >
+          {conversation.listing.status === "RESERVED" ? (
+            <Bookmark className="w-3.5 h-3.5 shrink-0 mt-0.5 sm:mt-0 text-amber-600" />
+          ) : (
+            <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5 sm:mt-0 text-charcoal-500" />
+          )}
+          <span>
+            {conversation.listing.status === "RESERVED"
+              ? isSeller
+                ? "Marked as Reserved — switch back to Active or mark Sold anytime from the header."
+                : "The seller marked this item as Reserved."
+              : isSeller
+                ? "Marked as Sold — this listing is no longer active."
+                : "This item has been marked as Sold by the seller."}
+          </span>
+        </div>
+      )}
 
       {/* 2. Message History Stream */}
       <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-2 scrollbar-thin" data-lenis-prevent>
@@ -261,6 +390,7 @@ export function MessagePanel({
                     </div>
                   )}
                   <MessageBubble
+                    messageId={msg.id}
                     content={msg.content}
                     createdAt={msg.createdAt}
                     editedAt={msg.editedAt}
@@ -274,6 +404,11 @@ export function MessagePanel({
                     }
                     isEditing={editingMessage?.id === msg.id}
                     onEdit={onStartEdit ? () => onStartEdit(msg) : undefined}
+                    replyTo={msg.replyTo}
+                    replyAuthorName={msg.replyTo ? getAuthorLabel(msg.replyTo.senderId) : undefined}
+                    onReply={onStartReply ? () => onStartReply(msg) : undefined}
+                    onScrollToMessage={handleScrollToMessage}
+                    isHighlighted={highlightedMessageId === msg.id}
                   />
                 </React.Fragment>
               );
@@ -295,6 +430,11 @@ export function MessagePanel({
         onTypingChange={onTypingChange}
         editingMessage={editingMessage}
         onCancelEdit={onCancelEdit}
+        replyingToMessage={replyingToMessage}
+        replyAuthorName={
+          replyingToMessage ? getAuthorLabel(replyingToMessage.senderId) : undefined
+        }
+        onCancelReply={onCancelReply}
         composeDraft={composeDrafts[conversation.id] ?? ""}
         onComposeDraftChange={(draft) =>
           setComposeDrafts((prev) =>
@@ -306,6 +446,8 @@ export function MessagePanel({
         isSending={isSending}
         disabled={isLoadingMessages}
         isBuyer={isBuyer}
+        hasMessages={messages.length > 0}
+        isSold={conversation.listing.status === "SOLD"}
       />
     </div>
   );

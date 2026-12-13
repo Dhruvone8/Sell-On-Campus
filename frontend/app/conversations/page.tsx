@@ -32,6 +32,7 @@ function ConversationsContent() {
   const currentPendingConversation = useInboxStore((s) => s.currentPendingConversation);
   const messages             = useInboxStore((s) => s.messages);
   const editingMessage       = useInboxStore((s) => s.editingMessage);
+  const replyingToMessage    = useInboxStore((s) => s.replyingToMessage);
   const isLoadingConversations = useInboxStore((s) => s.isLoadingConversations);
   const isLoadingMessages    = useInboxStore((s) => s.isLoadingMessages);
   const isSendingMessage     = useInboxStore((s) => s.isSendingMessage);
@@ -43,13 +44,17 @@ function ConversationsContent() {
   const setIsLoadingConversations = useInboxStore((s) => s.setIsLoadingConversations);
   const updateConversationUnread  = useInboxStore((s) => s.updateConversationUnread);
   const upsertConversation        = useInboxStore((s) => s.upsertConversation);
+  const updateListingStatus       = useInboxStore((s) => s.updateListingStatus);
   const setSelectedConversationId = useInboxStore((s) => s.setSelectedConversationId);
   const setCurrentPendingConversation = useInboxStore((s) => s.setCurrentPendingConversation);
   const setMessages               = useInboxStore((s) => s.setMessages);
+  const prependMessages           = useInboxStore((s) => s.prependMessages);
+  const setMessagesPagination     = useInboxStore((s) => s.setMessagesPagination);
   const appendMessage             = useInboxStore((s) => s.appendMessage);
   const updateMessage             = useInboxStore((s) => s.updateMessage);
   const updateConversationLastMessage = useInboxStore((s) => s.updateConversationLastMessage);
   const setEditingMessage         = useInboxStore((s) => s.setEditingMessage);
+  const setReplyingToMessage      = useInboxStore((s) => s.setReplyingToMessage);
   const setIsLoadingMessages      = useInboxStore((s) => s.setIsLoadingMessages);
   const setIsSendingMessage       = useInboxStore((s) => s.setIsSendingMessage);
   const setPeerLastReadSequence   = useInboxStore((s) => s.setPeerLastReadSequence);
@@ -461,6 +466,12 @@ function ConversationsContent() {
 
         if (isMounted) {
           setMessages(loadedMessages);
+          setMessagesPagination(
+            typeof data.pagination?.nextCursor === "number"
+              ? data.pagination.nextCursor
+              : null,
+            Boolean(data.pagination?.hasMore)
+          );
 
           // Capture read sequence info from API response
           if (typeof data.peerLastReadSequence === "number") {
@@ -501,6 +512,7 @@ function ConversationsContent() {
     markAsRead,
     resetActiveChat,
     setMessages,
+    setMessagesPagination,
     setEditingMessage,
     setIsLoadingMessages,
     setPeerLastReadSequence,
@@ -594,12 +606,19 @@ function ConversationsContent() {
       clearPeerTyping(data.conversationId);
     });
 
+    const unsubListingStatus = subscribe("listing:status", (raw: unknown) => {
+      const data = raw as { listingId?: string; status?: string; updatedAt?: string };
+      if (!data?.listingId || !data?.status) return;
+      updateListingStatus(data.listingId, data.status, data.updatedAt);
+    });
+
     return () => {
       unsubNewMessage();
       unsubEditedMessage();
       unsubReadReceipt();
       unsubTypingStart();
       unsubTypingStop();
+      unsubListingStatus();
     };
   }, [
     selectedConversationId,
@@ -612,13 +631,14 @@ function ConversationsContent() {
     updateConversationLastMessage,
     upsertConversation,
     updateConversationUnread,
+    updateListingStatus,
     setPeerLastReadSequence,
     markPeerTyping,
     clearPeerTyping,
   ]);
 
   // 5. Send message
-  const handleSendMessage = async (content: string): Promise<boolean> => {
+  const handleSendMessage = async (content: string, replyToId?: string): Promise<boolean> => {
     const targetConversationId = selectedConversationId;
     if (!targetConversationId) return false;
 
@@ -632,7 +652,7 @@ function ConversationsContent() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "include",
-          body: JSON.stringify({ content }),
+          body: JSON.stringify(replyToId ? { content, replyToId } : { content }),
         }
       );
 
@@ -680,6 +700,9 @@ function ConversationsContent() {
         upsertConversation(updatedItem);
       }
       setCurrentPendingConversation(null);
+      if (replyToId && useInboxStore.getState().replyingToMessage?.id === replyToId) {
+        setReplyingToMessage(null);
+      }
       return true;
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : "Error sending message";
@@ -748,6 +771,76 @@ function ConversationsContent() {
       setIsSendingMessage(false);
     }
   };
+
+  // 5c. Load older messages until a quoted target message is loaded
+  const handleLoadMessageHistory = React.useCallback(
+    async (targetMessageId: string): Promise<boolean> => {
+      const targetConversationId = useInboxStore.getState().selectedConversationId;
+      if (!targetConversationId) return false;
+
+      if (useInboxStore.getState().messages.some((m) => m.id === targetMessageId)) {
+        return true;
+      }
+
+      const gen = useAuthStore.getState().sessionGeneration;
+      const navEpoch = navigationEpochRef.current;
+      let nextCursor = useInboxStore.getState().messagesNextCursor;
+      let hasMore = useInboxStore.getState().hasMoreMessages;
+
+      while (hasMore && nextCursor !== null) {
+        if (
+          useAuthStore.getState().sessionGeneration !== gen ||
+          navigationEpochRef.current !== navEpoch ||
+          useInboxStore.getState().selectedConversationId !== targetConversationId
+        ) {
+          return false;
+        }
+
+        const res = await fetch(
+          `${API_URL}/api/conversations/${targetConversationId}/messages?limit=50&cursor=${nextCursor}`,
+          {
+            method: "GET",
+            credentials: "include",
+          }
+        );
+
+        if (!res.ok) {
+          throw new Error("Failed to load earlier messages");
+        }
+
+        const data = await res.json();
+
+        if (
+          useAuthStore.getState().sessionGeneration !== gen ||
+          navigationEpochRef.current !== navEpoch ||
+          useInboxStore.getState().selectedConversationId !== targetConversationId
+        ) {
+          return false;
+        }
+
+        const older: MessageData[] = Array.isArray(data.messages) ? data.messages : [];
+        prependMessages(older);
+
+        const nextPaginationCursor: number | null =
+          typeof data.pagination?.nextCursor === "number" ? data.pagination.nextCursor : null;
+        const nextHasMore = Boolean(data.pagination?.hasMore);
+        setMessagesPagination(nextPaginationCursor, nextHasMore);
+
+        if (older.some((m) => m.id === targetMessageId)) {
+          return true;
+        }
+
+        if (nextPaginationCursor === null || nextPaginationCursor >= nextCursor) {
+          break;
+        }
+        nextCursor = nextPaginationCursor;
+        hasMore = nextHasMore;
+      }
+
+      return false;
+    },
+    [prependMessages, setMessagesPagination]
+  );
 
   // Currently selected conversation object
   const activeConversation = React.useMemo(() => {
@@ -864,6 +957,17 @@ function ConversationsContent() {
               setSubmissionError(null);
               setEditingMessage(null);
             }}
+            replyingToMessage={replyingToMessage}
+            onStartReply={(msg) => {
+              setSubmissionError(null);
+              setReplyingToMessage(msg);
+            }}
+            onCancelReply={() => {
+              setSubmissionError(null);
+              setReplyingToMessage(null);
+            }}
+            onListingStatusChange={updateListingStatus}
+            onLoadMessageHistory={handleLoadMessageHistory}
             onBack={() => {
               navigationEpochRef.current += 1;
               setSelectedConversationId(null);

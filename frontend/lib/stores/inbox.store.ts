@@ -23,11 +23,16 @@ interface InboxState {
 
   // ── Messages ────────────────────────────────────────────────────────────
   messages: MessageData[];
+  messagesNextCursor: number | null;
+  hasMoreMessages: boolean;
   /** Buffered message edits received while a conversation's messages are still loading */
   pendingMessageUpdates: Record<string, MessageData>;
   editingMessage: MessageData | null;
+  replyingToMessage: MessageData | null;
   isLoadingMessages: boolean;
   isSendingMessage: boolean;
+  /** Highest persisted listing updatedAt timestamp (ms) seen per listingId */
+  listingStatusUpdatedAt: Record<string, number>;
 
   // ── Read-receipt sequences ───────────────────────────────────────────────
   /** Highest sequence the peer has read — drives single/double checkmark */
@@ -54,6 +59,8 @@ interface InboxActions {
   prependConversation: (conversation: ConversationItemData) => void;
   /** Replace/upsert a conversation by id (e.g. after a new message arrives) */
   upsertConversation: (conversation: ConversationItemData) => void;
+  /** Update listing status across all matching conversations and pending chat */
+  updateListingStatus: (listingId: string, status: string, updatedAt?: string) => void;
 
   // Active conversation selection
   setSelectedConversationId: (id: string | null) => void;
@@ -61,10 +68,13 @@ interface InboxActions {
 
   // Messages
   setMessages: (messages: MessageData[]) => void;
+  prependMessages: (olderMessages: MessageData[]) => void;
+  setMessagesPagination: (nextCursor: number | null, hasMore: boolean) => void;
   appendMessage: (message: MessageData) => void;
   updateMessage: (message: MessageData) => void;
   updateConversationLastMessage: (conversationId: string, message: MessageData) => void;
   setEditingMessage: (message: MessageData | null) => void;
+  setReplyingToMessage: (message: MessageData | null) => void;
   setIsLoadingMessages: (value: boolean) => void;
   setIsSendingMessage: (value: boolean) => void;
 
@@ -90,10 +100,14 @@ const initialState: InboxState = {
   selectedConversationId: null,
   currentPendingConversation: null,
   messages: [],
+  messagesNextCursor: null,
+  hasMoreMessages: false,
   pendingMessageUpdates: {},
   editingMessage: null,
+  replyingToMessage: null,
   isLoadingMessages: false,
   isSendingMessage: false,
+  listingStatusUpdatedAt: {},
   peerLastReadSequence: 0,
   initialUserLastReadSequence: undefined,
 };
@@ -107,6 +121,31 @@ function isStaleMessageVersion(
     typeof existing.version === "number" &&
     incoming.version < existing.version
   );
+}
+
+function reconcilePendingMessages(
+  messages: MessageData[],
+  pendingMessageUpdates: Record<string, MessageData>
+): { messages: MessageData[]; pendingMessageUpdates: Record<string, MessageData> } {
+  if (Object.keys(pendingMessageUpdates).length === 0) {
+    return { messages, pendingMessageUpdates };
+  }
+
+  const remainingPending = { ...pendingMessageUpdates };
+  const reconciled = messages.map((m) => {
+    const buffered = remainingPending[m.id];
+    if (!buffered) return m;
+    delete remainingPending[m.id];
+    if (isStaleMessageVersion(buffered, m)) {
+      return m;
+    }
+    return { ...m, ...buffered };
+  });
+
+  return {
+    messages: reconciled,
+    pendingMessageUpdates: remainingPending,
+  };
 }
 
 export const useInboxStore = create<InboxState & InboxActions>()(
@@ -177,6 +216,66 @@ export const useInboxStore = create<InboxState & InboxActions>()(
           "inbox/upsertConversation"
         ),
 
+      updateListingStatus: (listingId, status, updatedAt) =>
+        set(
+          (s) => {
+            const incomingMs = updatedAt ? Date.parse(updatedAt) : NaN;
+            const prevUpdatedAt =
+              s.listingStatusUpdatedAt[listingId] ??
+              (() => {
+                const rawUpdatedAt =
+                  s.conversations.find((c) => c.listing.id === listingId)?.listing
+                    .updatedAt ??
+                  (s.currentPendingConversation?.listing.id === listingId
+                    ? s.currentPendingConversation.listing.updatedAt
+                    : undefined);
+                const parsed = rawUpdatedAt ? Date.parse(rawUpdatedAt) : NaN;
+                return Number.isNaN(parsed) ? undefined : parsed;
+              })();
+
+            if (
+              !Number.isNaN(incomingMs) &&
+              prevUpdatedAt !== undefined &&
+              incomingMs < prevUpdatedAt
+            ) {
+              return s;
+            }
+
+            const validUpdatedAt = !Number.isNaN(incomingMs) ? updatedAt : undefined;
+
+            return {
+              listingStatusUpdatedAt: !Number.isNaN(incomingMs)
+                ? { ...s.listingStatusUpdatedAt, [listingId]: incomingMs }
+                : s.listingStatusUpdatedAt,
+              conversations: s.conversations.map((c) =>
+                c.listing.id === listingId
+                  ? {
+                      ...c,
+                      listing: {
+                        ...c.listing,
+                        status,
+                        ...(validUpdatedAt ? { updatedAt: validUpdatedAt } : {}),
+                      },
+                    }
+                  : c
+              ),
+              currentPendingConversation:
+                s.currentPendingConversation?.listing.id === listingId
+                  ? {
+                      ...s.currentPendingConversation,
+                      listing: {
+                        ...s.currentPendingConversation.listing,
+                        status,
+                        ...(validUpdatedAt ? { updatedAt: validUpdatedAt } : {}),
+                      },
+                    }
+                  : s.currentPendingConversation,
+            };
+          },
+          false,
+          "inbox/updateListingStatus"
+        ),
+
       // ── Active conversation ─────────────────────────────────────────────
       setSelectedConversationId: (selectedConversationId) =>
         set(
@@ -185,7 +284,10 @@ export const useInboxStore = create<InboxState & InboxActions>()(
               ? s
               : {
                   selectedConversationId,
+                  messagesNextCursor: null,
+                  hasMoreMessages: false,
                   editingMessage: null,
+                  replyingToMessage: null,
                   pendingMessageUpdates: {},
                 },
           false,
@@ -202,30 +304,36 @@ export const useInboxStore = create<InboxState & InboxActions>()(
       // ── Messages ────────────────────────────────────────────────────────
       setMessages: (messages) =>
         set(
+          (s) => reconcilePendingMessages(messages, s.pendingMessageUpdates),
+          false,
+          "inbox/setMessages"
+        ),
+
+      prependMessages: (olderMessages) =>
+        set(
           (s) => {
-            const pendingEntries = Object.entries(s.pendingMessageUpdates);
-            if (pendingEntries.length === 0) {
-              return { messages };
-            }
-
-            const remainingPending = { ...s.pendingMessageUpdates };
-            const reconciled = messages.map((m) => {
-              const buffered = remainingPending[m.id];
-              if (!buffered) return m;
-              delete remainingPending[m.id];
-              if (isStaleMessageVersion(buffered, m)) {
-                return m;
-              }
-              return { ...m, ...buffered };
-            });
-
+            if (olderMessages.length === 0) return s;
+            const existingIds = new Set(s.messages.map((m) => m.id));
+            const uniqueOlder = olderMessages.filter((m) => !existingIds.has(m.id));
+            if (uniqueOlder.length === 0) return s;
+            const reconciled = reconcilePendingMessages(
+              uniqueOlder,
+              s.pendingMessageUpdates
+            );
             return {
-              messages: reconciled,
-              pendingMessageUpdates: remainingPending,
+              messages: [...reconciled.messages, ...s.messages],
+              pendingMessageUpdates: reconciled.pendingMessageUpdates,
             };
           },
           false,
-          "inbox/setMessages"
+          "inbox/prependMessages"
+        ),
+
+      setMessagesPagination: (messagesNextCursor, hasMoreMessages) =>
+        set(
+          { messagesNextCursor, hasMoreMessages },
+          false,
+          "inbox/setMessagesPagination"
         ),
 
       appendMessage: (message) =>
@@ -275,9 +383,24 @@ export const useInboxStore = create<InboxState & InboxActions>()(
               return s;
             }
 
-            const nextMessages = s.messages.map((m) =>
-              m.id === message.id ? { ...m, ...message } : m
-            );
+            const nextMessages = s.messages.map((m) => {
+              let updated = m.id === message.id ? { ...m, ...message } : m;
+              if (
+                updated.replyTo?.id === message.id &&
+                !isStaleMessageVersion(message, updated.replyTo)
+              ) {
+                updated = {
+                  ...updated,
+                  replyTo: {
+                    ...updated.replyTo,
+                    content: message.content,
+                    editedAt: message.editedAt ?? updated.replyTo.editedAt,
+                    version: message.version ?? updated.replyTo.version,
+                  },
+                };
+              }
+              return updated;
+            });
 
             let nextEditingMessage = s.editingMessage;
             if (
@@ -285,6 +408,14 @@ export const useInboxStore = create<InboxState & InboxActions>()(
               !isStaleMessageVersion(message, s.editingMessage)
             ) {
               nextEditingMessage = { ...s.editingMessage, ...message };
+            }
+
+            let nextReplyingToMessage = s.replyingToMessage;
+            if (
+              s.replyingToMessage?.id === message.id &&
+              !isStaleMessageVersion(message, s.replyingToMessage)
+            ) {
+              nextReplyingToMessage = { ...s.replyingToMessage, ...message };
             }
 
             let nextPending = s.pendingMessageUpdates;
@@ -296,6 +427,7 @@ export const useInboxStore = create<InboxState & InboxActions>()(
             return {
               messages: nextMessages,
               editingMessage: nextEditingMessage,
+              replyingToMessage: nextReplyingToMessage,
               pendingMessageUpdates: nextPending,
             };
           },
@@ -329,7 +461,24 @@ export const useInboxStore = create<InboxState & InboxActions>()(
         ),
 
       setEditingMessage: (editingMessage) =>
-        set({ editingMessage }, false, "inbox/setEditingMessage"),
+        set(
+          (s) => ({
+            editingMessage,
+            replyingToMessage: editingMessage ? null : s.replyingToMessage,
+          }),
+          false,
+          "inbox/setEditingMessage"
+        ),
+
+      setReplyingToMessage: (replyingToMessage) =>
+        set(
+          (s) => ({
+            replyingToMessage,
+            editingMessage: replyingToMessage ? null : s.editingMessage,
+          }),
+          false,
+          "inbox/setReplyingToMessage"
+        ),
 
       setIsLoadingMessages: (isLoadingMessages) =>
         set({ isLoadingMessages }, false, "inbox/setIsLoadingMessages"),
@@ -353,8 +502,11 @@ export const useInboxStore = create<InboxState & InboxActions>()(
         set(
           {
             messages: [],
+            messagesNextCursor: null,
+            hasMoreMessages: false,
             pendingMessageUpdates: {},
             editingMessage: null,
+            replyingToMessage: null,
             peerLastReadSequence: 0,
             initialUserLastReadSequence: undefined,
           },

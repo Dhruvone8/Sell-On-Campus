@@ -1,17 +1,20 @@
 "use client";
 
 import * as React from "react";
-import { Send, Loader2, Pencil, X, Check, AlertCircle } from "lucide-react";
+import { Send, Loader2, Pencil, Reply, X, Check, AlertCircle, MapPin } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { MessageData } from "./message-panel";
 
 export interface MessageInputProps {
   conversationId?: string;
-  onSendMessage: (content: string) => Promise<boolean | void>;
+  onSendMessage: (content: string, replyToId?: string) => Promise<boolean | void>;
   onEditMessage?: (messageId: string, content: string) => Promise<boolean>;
   onTypingChange?: (conversationId: string, isTyping: boolean) => void;
   editingMessage?: MessageData | null;
   onCancelEdit?: () => void;
+  replyingToMessage?: MessageData | null;
+  replyAuthorName?: string;
+  onCancelReply?: () => void;
   composeDraft?: string;
   onComposeDraftChange?: (draft: string) => void;
   submissionError?: string | null;
@@ -20,15 +23,26 @@ export interface MessageInputProps {
   disabled?: boolean;
   className?: string;
   isBuyer?: boolean;
+  hasMessages?: boolean;
+  isSold?: boolean;
 }
 
 const TYPING_THROTTLE_MS = 2000;
 const TYPING_IDLE_TIMEOUT_MS = 2500;
 
-const QUICK_PROMPTS = [
-  "Is this still available?",
-  "Can we meet at the campus library?",
-  "What is your best price?",
+const INQUIRY_PROMPTS = [
+  { label: "Is this still available?", text: "Is this still available?" },
+  { label: "Best price?", text: "What is your best price?" },
+  { label: "Meet at library?", text: "Can we meet at the campus library?" },
+];
+
+const MEETUP_PROMPTS = [
+  { label: "Library", text: "Can we meet at the campus library?" },
+  { label: "Main Gate", text: "Can we meet near the main gate?" },
+  { label: "Canteen", text: "Can we meet near the canteen?" },
+  { label: "Hostel", text: "Can we meet near the hostel block?" },
+  { label: "After class", text: "Are you free to meet after classes today?" },
+  { label: "On my way", text: "I'm on my way!" },
 ];
 
 export function MessageInput({
@@ -38,6 +52,9 @@ export function MessageInput({
   onTypingChange,
   editingMessage = null,
   onCancelEdit,
+  replyingToMessage = null,
+  replyAuthorName,
+  onCancelReply,
   composeDraft = "",
   onComposeDraftChange,
   submissionError = null,
@@ -46,12 +63,15 @@ export function MessageInput({
   disabled = false,
   className,
   isBuyer = false,
+  hasMessages = false,
+  isSold = false,
 }: MessageInputProps) {
   const [content, setContent] = React.useState(
     editingMessage ? editingMessage.content : composeDraft
   );
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
   const editingId = editingMessage?.id ?? null;
+  const replyingId = replyingToMessage?.id ?? null;
 
   const isActivelyTypingRef = React.useRef(false);
   const lastTypingSentAtRef = React.useRef(0);
@@ -97,7 +117,7 @@ export function MessageInput({
     if (!el) return;
 
     const frame = requestAnimationFrame(() => {
-      if (editingId) {
+      if (editingId || replyingId) {
         el.focus();
         const len = el.value.length;
         el.setSelectionRange(len, len);
@@ -109,7 +129,7 @@ export function MessageInput({
     });
 
     return () => cancelAnimationFrame(frame);
-  }, [editingId]);
+  }, [editingId, replyingId]);
 
   const isEditing = Boolean(editingMessage);
   const trimmed = content.trim();
@@ -127,7 +147,7 @@ export function MessageInput({
     }
 
     stopTyping();
-    const result = await onSendMessage(trimmed);
+    const result = await onSendMessage(trimmed, replyingToMessage?.id);
     if (result === false) return;
 
     setContent("");
@@ -140,10 +160,17 @@ export function MessageInput({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Escape" && isEditing && onCancelEdit) {
-      e.preventDefault();
-      onCancelEdit();
-      return;
+    if (e.key === "Escape") {
+      if (isEditing && onCancelEdit) {
+        e.preventDefault();
+        onCancelEdit();
+        return;
+      }
+      if (replyingToMessage && onCancelReply) {
+        e.preventDefault();
+        onCancelReply();
+        return;
+      }
     }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
@@ -180,9 +207,23 @@ export function MessageInput({
       onDismissSubmissionError?.();
     }
     if (textareaRef.current) {
-      textareaRef.current.focus();
+      const el = textareaRef.current;
+      el.focus();
+      requestAnimationFrame(() => {
+        el.style.height = "auto";
+        el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
+      });
     }
   };
+
+  const activePrompts =
+    isEditing || isSold
+      ? null
+      : hasMessages
+        ? { heading: "Meetup:", isMeetup: true, items: MEETUP_PROMPTS }
+        : isBuyer
+          ? { heading: "Quick:", isMeetup: false, items: INQUIRY_PROMPTS }
+          : null;
 
   return (
     <div
@@ -214,48 +255,62 @@ export function MessageInput({
         </div>
       )}
 
-      {/* WhatsApp-style Edit Mode Bar */}
-      {editingMessage && (
-        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-brand-50/70 border border-brand-200/70 border-l-4 border-l-brand-500 animate-in fade-in-20 duration-150">
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <div className="flex items-center gap-1.5 text-[11px] font-bold text-brand-700">
-              <Pencil className="w-3 h-3 shrink-0" />
-              <span>Editing message</span>
-            </div>
-            <p className="text-xs text-charcoal-600 truncate">
-              {editingMessage.content}
-            </p>
-          </div>
-          {onCancelEdit && (
-            <button
-              type="button"
-              onClick={onCancelEdit}
-              disabled={isSending}
-              aria-label="Cancel editing"
-              title="Cancel editing (Esc)"
-              className="p-1.5 rounded-lg text-charcoal-500 hover:text-charcoal-800 hover:bg-white/80 transition-colors cursor-pointer shrink-0 disabled:opacity-40"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
-        </div>
-      )}
+      {/* WhatsApp-style Edit / Reply Context Bar */}
+      {(editingMessage || replyingToMessage) && (() => {
+        const activeMessage = editingMessage || replyingToMessage!;
+        const onCancelBar = editingMessage ? onCancelEdit : onCancelReply;
+        const barLabel = editingMessage
+          ? "Editing message"
+          : `Replying to ${replyAuthorName || "message"}`;
+        const cancelLabel = editingMessage ? "Cancel editing" : "Cancel reply";
 
-      {/* Quick Suggestion Chips (Buyer only, hidden while editing) */}
-      {isBuyer && !isEditing && (
+        return (
+          <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-brand-50/70 border border-brand-200/70 border-l-4 border-l-brand-500 animate-in fade-in-20 duration-150">
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-bold text-brand-700">
+                {editingMessage ? (
+                  <Pencil className="w-3 h-3 shrink-0" />
+                ) : (
+                  <Reply className="w-3 h-3 shrink-0" />
+                )}
+                <span className="truncate">{barLabel}</span>
+              </div>
+              <p className="text-xs text-charcoal-600 truncate">
+                {activeMessage.content}
+              </p>
+            </div>
+            {onCancelBar && (
+              <button
+                type="button"
+                onClick={onCancelBar}
+                disabled={isSending}
+                aria-label={cancelLabel}
+                title={`${cancelLabel} (Esc)`}
+                className="p-1.5 rounded-lg text-charcoal-500 hover:text-charcoal-800 hover:bg-white/80 transition-colors cursor-pointer shrink-0 touch-manipulation disabled:opacity-40"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        );
+      })()}
+
+      {/* Quick Inquiry / Campus Meetup Preset Chips */}
+      {activePrompts && (
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-charcoal-400 shrink-0">
-            Quick:
+          <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-charcoal-400 shrink-0">
+            {activePrompts.isMeetup && <MapPin className="w-3 h-3 text-brand-500" />}
+            {activePrompts.heading}
           </span>
-          {QUICK_PROMPTS.map((prompt) => (
+          {activePrompts.items.map((item) => (
             <button
-              key={prompt}
+              key={item.label}
               type="button"
               disabled={disabled || isSending}
-              onClick={() => handleQuickPromptClick(prompt)}
+              onClick={() => handleQuickPromptClick(item.text)}
               className="text-[11px] font-medium text-charcoal-600 bg-charcoal-50 hover:bg-brand-50 hover:text-brand-700 hover:border-brand-200 border border-charcoal-200/70 px-2.5 py-1 rounded-full whitespace-nowrap transition-colors cursor-pointer shrink-0 touch-manipulation"
             >
-              {prompt}
+              {item.label}
             </button>
           ))}
         </div>

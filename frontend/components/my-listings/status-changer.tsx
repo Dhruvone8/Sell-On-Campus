@@ -10,7 +10,7 @@ import toast from "react-hot-toast";
 export interface StatusChangerProps {
   listingId: string;
   currentStatus: ListingStatus;
-  onStatusChange?: (newStatus: ListingStatus) => void;
+  onStatusChange?: (newStatus: ListingStatus, updatedAt?: string) => void;
   className?: string;
   align?: "left" | "right";
 }
@@ -127,10 +127,10 @@ export function StatusChanger({
     try {
       setUpdatingStatus(newStatus);
       setError(null);
-      await updateStatusMutation.mutateAsync({ listingId, status: newStatus });
+      const result = await updateStatusMutation.mutateAsync({ listingId, status: newStatus });
 
       toast.success(`Listing status updated to ${newStatus.toLowerCase()}`);
-      onStatusChange?.(newStatus);
+      onStatusChange?.(newStatus, result?.listing?.updatedAt);
       setIsOpen(false);
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : "Error updating status";

@@ -5,6 +5,8 @@ import * as React from "react";
 import Link from "next/link";
 import { formatPrice, getInitials, cn } from "@/lib/utils";
 import { ArrowLeft, ExternalLink, CheckCircle } from "lucide-react";
+import { StatusChanger } from "@/components/my-listings/status-changer";
+import type { ListingStatus } from "@/lib/types";
 
 export interface ListingContextHeaderProps {
   otherUser: {
@@ -17,7 +19,14 @@ export interface ListingContextHeaderProps {
     title: string;
     price: string | number;
     status: string;
+    updatedAt?: string;
   };
+  isSeller?: boolean;
+  onListingStatusChange?: (
+    listingId: string,
+    newStatus: ListingStatus,
+    updatedAt?: string
+  ) => void;
   isConnected?: boolean;
   isTyping?: boolean;
   onBack?: () => void;
@@ -42,6 +51,8 @@ const STATUS_PILLS: Record<string, { label: string; badgeClass: string }> = {
 export function ListingContextHeader({
   otherUser,
   listing,
+  isSeller = false,
+  onListingStatusChange,
   isConnected,
   isTyping = false,
   onBack,
@@ -53,11 +64,11 @@ export function ListingContextHeader({
   return (
     <div
       className={cn(
-        "p-3.5 sm:p-4 bg-white border-b border-charcoal-200/80 flex flex-col gap-3 shrink-0 shadow-2xs",
+        "relative z-20 p-3.5 sm:p-4 bg-white border-b border-charcoal-200/80 flex flex-col gap-3 shrink-0 shadow-2xs",
         className
       )}
     >
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 sm:gap-3">
         {/* Left: Back button (mobile) + Peer Student Info */}
         <div className="flex items-center gap-3 min-w-0">
           {onBack && (
@@ -121,33 +132,52 @@ export function ListingContextHeader({
         </div>
 
         {/* Right: Embedded Listing Mini Card */}
-        <div className="flex items-center gap-2 sm:gap-2.5 bg-canvas px-2.5 sm:px-3 py-1.5 rounded-xl border border-charcoal-200/70 shrink-0">
-          <div className="min-w-0 text-right sm:text-left">
-            <div className="flex items-center justify-end sm:justify-start gap-1.5">
-              <span className="text-xs font-bold text-charcoal-900 truncate max-w-[95px] sm:max-w-[180px]">
+        <div className="w-full sm:w-auto flex items-center justify-between sm:justify-start gap-2 sm:gap-2.5 bg-canvas px-2.5 sm:px-3 py-1.5 rounded-xl border border-charcoal-200/70 shrink-0 sm:ml-auto">
+          <div className="min-w-0 text-left">
+            <div className="flex items-center justify-start gap-1.5 min-w-0">
+              <span className="text-xs font-bold text-charcoal-900 truncate max-w-[160px] sm:max-w-[170px]">
                 {listing.title}
               </span>
-              <span
-                className={cn(
-                  "hidden sm:inline-flex text-[10px] font-semibold px-1.5 py-0.5 rounded-full border",
-                  statusMeta.badgeClass
-                )}
-              >
-                {statusMeta.label}
-              </span>
+              {!isSeller && (
+                <span
+                  className={cn(
+                    "inline-flex text-[10px] font-semibold px-1.5 py-0.5 rounded-full border shrink-0",
+                    statusMeta.badgeClass
+                  )}
+                >
+                  {statusMeta.label}
+                </span>
+              )}
             </div>
             <span className="text-xs font-extrabold text-charcoal-900 font-jakarta">
               {formatPrice(listing.price)}
             </span>
           </div>
 
-          <Link
-            href={`/listings/${listing.id}`}
-            className="p-1.5 rounded-lg bg-white hover:bg-charcoal-100 border border-charcoal-200 text-charcoal-700 transition-colors shadow-2xs"
-            title="View full listing details"
-          >
-            <ExternalLink className="w-3.5 h-3.5" />
-          </Link>
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {isSeller && (
+              <StatusChanger
+                key={listing.id}
+                listingId={listing.id}
+                currentStatus={
+                  listing.status === "RESERVED" || listing.status === "SOLD"
+                    ? listing.status
+                    : "ACTIVE"
+                }
+                onStatusChange={(newStatus, updatedAt) =>
+                  onListingStatusChange?.(listing.id, newStatus, updatedAt)
+                }
+              />
+            )}
+
+            <Link
+              href={`/listings/${listing.id}`}
+              className="p-1.5 rounded-lg bg-white hover:bg-charcoal-100 border border-charcoal-200 text-charcoal-700 transition-colors shadow-2xs shrink-0 touch-manipulation"
+              title="View full listing details"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+            </Link>
+          </div>
         </div>
       </div>
     </div>
