@@ -394,6 +394,7 @@ export async function getUserConversations(userId: string, limit: number, cursor
                     price: true,
                     status: true,
                     sellerId: true,
+                    updatedAt: true,
                 },
             },
 
@@ -618,6 +619,7 @@ export async function getConversationById(conversationId: string, userId: string
                     price: true,
                     status: true,
                     sellerId: true,
+                    updatedAt: true,
                 },
             },
 

@@ -406,36 +406,37 @@ export async function updateListing(
 }
 
 export async function updateListingStatus(listingId: string, userId: string, newStatus: "ACTIVE" | "RESERVED" | "SOLD") {
-    const listing = await prisma.listing.findUnique({
-        where: {
-            id: listingId,
+    const updatedListing = await prisma.$transaction(async (tx) => {
+        const rows = await tx.$queryRaw<{ id: string; status: string; sellerId: string }[]>`
+            SELECT id, status::text AS status, "sellerId" FROM "Listing" WHERE id = ${listingId} FOR UPDATE
+        `;
+        const listing = rows[0];
+
+        if (!listing) {
+            throw new AppError("Listing not Found", 404);
         }
-    });
 
-    if (!listing) {
-        throw new AppError("Listing not Found", 404);
-    }
-
-    if (listing.sellerId !== userId) {
-        throw new AppError("You are not authorized to update this listing", 403);
-    }
-
-    const validTransition =
-        (listing.status === "ACTIVE" && newStatus === "RESERVED") ||
-        (listing.status === "RESERVED" && newStatus === "ACTIVE") ||
-        (listing.status === "RESERVED" && newStatus === "SOLD");
-
-    if (!validTransition) {
-        throw new AppError(`Cannot change status from ${listing.status} to ${newStatus}`, 400);
-    }
-
-    const updatedListing = await prisma.listing.update({
-        where: {
-            id: listingId,
-        },
-        data: {
-            status: newStatus
+        if (listing.sellerId !== userId) {
+            throw new AppError("You are not authorized to update this listing", 403);
         }
+
+        const validTransition =
+            (listing.status === "ACTIVE" && newStatus === "RESERVED") ||
+            (listing.status === "RESERVED" && newStatus === "ACTIVE") ||
+            (listing.status === "RESERVED" && newStatus === "SOLD");
+
+        if (!validTransition) {
+            throw new AppError(`Cannot change status from ${listing.status} to ${newStatus}`, 400);
+        }
+
+        return tx.listing.update({
+            where: {
+                id: listingId,
+            },
+            data: {
+                status: newStatus
+            }
+        });
     });
 
     await deleteCache(`listing:${listingId}`);
@@ -456,6 +457,7 @@ export async function updateListingStatus(listingId: string, userId: string, new
                 data: {
                     listingId,
                     status: updatedListing.status,
+                    updatedAt: updatedListing.updatedAt.toISOString(),
                 },
             });
         }
@@ -721,4 +723,4 @@ export async function deleteListing(listingId: string, userId: string) {
     }
 
     return { success: true };
-}
+}

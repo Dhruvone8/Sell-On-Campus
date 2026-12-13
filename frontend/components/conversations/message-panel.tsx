@@ -8,6 +8,7 @@ import { MessageInput } from "./message-input";
 import { PushNudgeBanner } from "./push-nudge-banner";
 import { MessageSquare, Loader2, AlertCircle, Bookmark, CheckCircle2 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import toast from "react-hot-toast";
 
 export type ReplyToData = {
   id: string;
@@ -71,7 +72,8 @@ export interface MessagePanelProps {
   replyingToMessage?: MessageData | null;
   onStartReply?: (message: MessageData) => void;
   onCancelReply?: () => void;
-  onListingStatusChange?: (listingId: string, newStatus: string) => void;
+  onListingStatusChange?: (listingId: string, newStatus: string, updatedAt?: string) => void;
+  onLoadMessageHistory?: (targetMessageId: string) => Promise<boolean>;
   onBack?: () => void;
   error?: string | null;
   submissionError?: string | null;
@@ -99,6 +101,7 @@ export function MessagePanel({
   onStartReply,
   onCancelReply,
   onListingStatusChange,
+  onLoadMessageHistory,
   onBack,
   error,
   submissionError = null,
@@ -120,21 +123,58 @@ export function MessagePanel({
   const [now, setNow] = React.useState(() => Date.now());
   const [highlightedMessageId, setHighlightedMessageId] = React.useState<string | null>(null);
   const highlightTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const jumpRequestIdRef = React.useRef(0);
 
   React.useEffect(() => {
+    jumpRequestIdRef.current += 1;
     return () => {
       if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
     };
-  }, []);
+  }, [conversation?.id]);
 
-  const handleScrollToMessage = React.useCallback((messageId: string) => {
+  const scrollAndHighlight = React.useCallback((messageId: string) => {
     const el = document.getElementById(`msg-${messageId}`);
-    if (!el) return;
+    if (!el) return false;
     el.scrollIntoView({ behavior: "smooth", block: "center" });
     setHighlightedMessageId(messageId);
     if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
     highlightTimerRef.current = setTimeout(() => setHighlightedMessageId(null), 2200);
+    return true;
   }, []);
+
+  const handleScrollToMessage = React.useCallback(
+    async (messageId: string) => {
+      if (scrollAndHighlight(messageId)) return;
+
+      if (!onLoadMessageHistory) {
+        toast.error("Original message is unavailable");
+        return;
+      }
+
+      const requestId = ++jumpRequestIdRef.current;
+      try {
+        const found = await onLoadMessageHistory(messageId);
+        if (jumpRequestIdRef.current !== requestId) return;
+        if (!found) {
+          toast.error("Original message is no longer available");
+          return;
+        }
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            if (jumpRequestIdRef.current !== requestId) return;
+            if (!scrollAndHighlight(messageId)) {
+              toast.error("Original message is unavailable");
+            }
+          });
+        });
+      } catch {
+        if (jumpRequestIdRef.current === requestId) {
+          toast.error("Couldn't load older messages");
+        }
+      }
+    },
+    [onLoadMessageHistory, scrollAndHighlight]
+  );
 
   // Periodically refresh current time so the 15-minute edit action hides when expired
   React.useEffect(() => {
@@ -151,8 +191,7 @@ export function MessagePanel({
     const prev = prevScrollMetaRef.current;
 
     const switchedConversation = prev.conversationId !== convId;
-    const newMessageAppended =
-      messages.length > prev.count || (lastId !== null && lastId !== prev.lastId);
+    const newMessageAppended = lastId !== null && lastId !== prev.lastId;
 
     if (switchedConversation || newMessageAppended) {
       messagesEndRef.current?.scrollIntoView({ behavior: switchedConversation ? "auto" : "smooth" });
@@ -255,8 +294,8 @@ export function MessagePanel({
         otherUser={conversation.otherUser}
         listing={conversation.listing}
         isSeller={isSeller}
-        onListingStatusChange={(listingId, newStatus) =>
-          onListingStatusChange?.(listingId, newStatus)
+        onListingStatusChange={(listingId, newStatus, updatedAt) =>
+          onListingStatusChange?.(listingId, newStatus, updatedAt)
         }
         isConnected={isConnected}
         isTyping={isPeerTyping}

@@ -16,6 +16,7 @@ export type ConversationItemData = {
     price: string | number;
     status: string;
     sellerId?: string;
+    updatedAt?: string;
   };
   otherUser: {
     id: string;

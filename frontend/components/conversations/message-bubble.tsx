@@ -177,11 +177,11 @@ export function MessageBubble({
 
             <div
               className={cn(
-                "flex flex-wrap items-end gap-x-2 gap-y-0.5",
+                "flex flex-wrap items-end gap-x-2 gap-y-0.5 min-w-0",
                 replyTo && "px-2 pt-1.5 pb-1"
               )}
             >
-              <p className="text-xs sm:text-sm whitespace-pre-wrap break-words leading-snug">
+              <p className="min-w-0 max-w-full text-xs sm:text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-snug">
                 {content}
               </p>
 

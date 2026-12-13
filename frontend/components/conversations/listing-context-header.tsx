@@ -19,9 +19,14 @@ export interface ListingContextHeaderProps {
     title: string;
     price: string | number;
     status: string;
+    updatedAt?: string;
   };
   isSeller?: boolean;
-  onListingStatusChange?: (listingId: string, newStatus: ListingStatus) => void;
+  onListingStatusChange?: (
+    listingId: string,
+    newStatus: ListingStatus,
+    updatedAt?: string
+  ) => void;
   isConnected?: boolean;
   isTyping?: boolean;
   onBack?: () => void;
@@ -152,14 +157,15 @@ export function ListingContextHeader({
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {isSeller && (
               <StatusChanger
+                key={listing.id}
                 listingId={listing.id}
                 currentStatus={
                   listing.status === "RESERVED" || listing.status === "SOLD"
                     ? listing.status
                     : "ACTIVE"
                 }
-                onStatusChange={(newStatus) =>
-                  onListingStatusChange?.(listing.id, newStatus)
+                onStatusChange={(newStatus, updatedAt) =>
+                  onListingStatusChange?.(listing.id, newStatus, updatedAt)
                 }
               />
             )}
