@@ -382,7 +382,7 @@ Ensure you have the following installed:
 - [Node.js](https://nodejs.org/) (v18.17+ or v20+ recommended)
 - [npm](https://www.npmjs.com/) or [pnpm](https://pnpm.io/)
 - A free [Neon](https://neon.tech/) PostgreSQL database (or any PostgreSQL instance)
-- A [Redis](https://redis.io/) instance (local or hosted via [Upstash](https://upstash.com/) / [Redis Cloud](https://redis.com/try-free/))
+- A [Redis](https://redis.io/) instance (local or hosted via [Redis Cloud](https://redis.io/try-free/))
 - A free [Cloudinary](https://cloudinary.com/) account for image uploads
 - A [Resend](https://resend.com/) account and API key for transactional emails
 
@@ -405,7 +405,7 @@ Ensure you have the following installed:
    # Database (Neon or PostgreSQL)
    DATABASE_URL="postgresql://user:password@your-neon-host/neondb?sslmode=require"
 
-   # Redis (Local or Upstash / Redis Cloud)
+   # Redis (Local or Redis Cloud)
    REDIS_URL="redis://localhost:6379"
 
    # JWT Secrets (Generate with openssl rand -base64 64)
