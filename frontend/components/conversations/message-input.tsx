@@ -1,13 +1,22 @@
+/* eslint-disable @next/next/no-img-element */
 "use client";
 
 import * as React from "react";
-import { Send, Loader2, Pencil, Reply, X, Check, AlertCircle, MapPin } from "lucide-react";
+import { Send, Loader2, Pencil, Reply, X, Check, AlertCircle, MapPin, ImagePlus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { MessageData } from "./message-panel";
+import toast from "react-hot-toast";
+
+const MAX_CHAT_IMAGE_BYTES = 5 * 1024 * 1024;
+const ALLOWED_CHAT_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
 export interface MessageInputProps {
   conversationId?: string;
-  onSendMessage: (content: string, replyToId?: string) => Promise<boolean | void>;
+  onSendMessage: (
+    content: string,
+    replyToId?: string,
+    imageFile?: File | null
+  ) => Promise<boolean | void>;
   onEditMessage?: (messageId: string, content: string) => Promise<boolean>;
   onTypingChange?: (conversationId: string, isTyping: boolean) => void;
   editingMessage?: MessageData | null;
@@ -69,9 +78,62 @@ export function MessageInput({
   const [content, setContent] = React.useState(
     editingMessage ? editingMessage.content : composeDraft
   );
+  const [selectedImage, setSelectedImage] = React.useState<File | null>(null);
+  const [imagePreviewUrl, setImagePreviewUrl] = React.useState<string | null>(null);
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const previewUrlRef = React.useRef<string | null>(null);
   const editingId = editingMessage?.id ?? null;
   const replyingId = replyingToMessage?.id ?? null;
+
+  React.useEffect(() => {
+    return () => {
+      if (previewUrlRef.current) {
+        URL.revokeObjectURL(previewUrlRef.current);
+      }
+    };
+  }, []);
+
+  const clearSelectedImage = React.useCallback(() => {
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
+    }
+    setSelectedImage(null);
+    setImagePreviewUrl(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+  }, []);
+
+  const handleImagePick = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (!ALLOWED_CHAT_IMAGE_TYPES.has(file.type)) {
+      toast.error("Only JPEG, PNG, and WebP images are allowed");
+      e.target.value = "";
+      return;
+    }
+
+    if (file.size > MAX_CHAT_IMAGE_BYTES) {
+      toast.error("Image must be 5 MB or smaller");
+      e.target.value = "";
+      return;
+    }
+
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+    }
+    const nextUrl = URL.createObjectURL(file);
+    previewUrlRef.current = nextUrl;
+    setSelectedImage(file);
+    setImagePreviewUrl(nextUrl);
+    if (submissionError) {
+      onDismissSubmissionError?.();
+    }
+    textareaRef.current?.focus();
+  };
 
   const isActivelyTypingRef = React.useRef(false);
   const lastTypingSentAtRef = React.useRef(0);
@@ -135,23 +197,25 @@ export function MessageInput({
   const trimmed = content.trim();
   const isUnchangedEdit =
     isEditing && editingMessage !== null && trimmed === editingMessage.content.trim();
+  const hasPayload = isEditing ? Boolean(trimmed) : Boolean(trimmed || selectedImage);
 
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!trimmed || isSending || disabled) return;
+    if (!hasPayload || isSending || disabled) return;
 
     if (editingMessage && onEditMessage) {
-      if (isUnchangedEdit) return;
+      if (!trimmed || isUnchangedEdit) return;
       await onEditMessage(editingMessage.id, trimmed);
       return;
     }
 
     stopTyping();
-    const result = await onSendMessage(trimmed, replyingToMessage?.id);
+    const result = await onSendMessage(trimmed, replyingToMessage?.id, selectedImage);
     if (result === false) return;
 
     setContent("");
     onComposeDraftChange?.("");
+    clearSelectedImage();
 
     // Reset textarea height
     if (textareaRef.current) {
@@ -295,6 +359,34 @@ export function MessageInput({
         );
       })()}
 
+      {/* Attached Image Preview */}
+      {!isEditing && imagePreviewUrl && selectedImage && (
+        <div className="flex items-center gap-3 px-3 py-2 rounded-xl bg-charcoal-50 border border-charcoal-200/80 animate-in fade-in-20 duration-150">
+          <img
+            src={imagePreviewUrl}
+            alt="Selected attachment preview"
+            className="w-12 h-12 rounded-lg object-cover border border-charcoal-200 shrink-0"
+          />
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-semibold text-charcoal-800 truncate">
+              {selectedImage.name}
+            </p>
+            <p className="text-[11px] text-charcoal-500">
+              {(selectedImage.size / 1024 / 1024).toFixed(2)} MB
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={clearSelectedImage}
+            disabled={isSending}
+            aria-label="Remove attached image"
+            className="p-1.5 rounded-lg text-charcoal-500 hover:text-charcoal-800 hover:bg-white transition-colors cursor-pointer shrink-0 touch-manipulation disabled:opacity-40"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* Quick Inquiry / Campus Meetup Preset Chips */}
       {activePrompts && (
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
@@ -318,6 +410,29 @@ export function MessageInput({
 
       {/* Input Field & Submit */}
       <form onSubmit={handleSubmit} className="flex items-end gap-2">
+        {!isEditing && (
+          <>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              onChange={handleImagePick}
+              disabled={disabled || isSending}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={disabled || isSending}
+              aria-label="Attach image"
+              title="Send a photo"
+              className="h-10 w-10 sm:h-11 sm:w-11 rounded-xl bg-charcoal-50 hover:bg-brand-50 border border-charcoal-200/80 hover:border-brand-200 text-charcoal-600 hover:text-brand-600 flex items-center justify-center transition-colors cursor-pointer shrink-0 touch-manipulation disabled:opacity-40 disabled:pointer-events-none"
+            >
+              <ImagePlus className="w-4 h-4" />
+            </button>
+          </>
+        )}
+
         <div className="flex-1 relative">
           <textarea
             ref={textareaRef}
@@ -326,7 +441,13 @@ export function MessageInput({
             onChange={handleInput}
             onKeyDown={handleKeyDown}
             disabled={disabled || isSending}
-            placeholder={isEditing ? "Edit your message..." : "Type a message..."}
+            placeholder={
+              isEditing
+                ? "Edit your message..."
+                : selectedImage
+                  ? "Add a caption (optional)..."
+                  : "Type a message..."
+            }
             aria-label={isEditing ? "Edit your message" : "Type a message"}
             className="w-full px-4 py-2.5 rounded-2xl bg-charcoal-50 border border-charcoal-200/80 focus:bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 text-sm text-charcoal-900 outline-none transition-all placeholder:text-charcoal-400 resize-none max-h-32 leading-relaxed"
           />
@@ -334,7 +455,7 @@ export function MessageInput({
 
         <button
           type="submit"
-          disabled={!trimmed || isSending || disabled || isUnchangedEdit}
+          disabled={!hasPayload || isSending || disabled || isUnchangedEdit}
           className="h-10 w-10 sm:h-11 sm:w-11 rounded-xl bg-brand-500 hover:bg-brand-600 text-white flex items-center justify-center transition-all shadow-sm active:scale-95 disabled:opacity-40 disabled:pointer-events-none cursor-pointer shrink-0"
           title={isEditing ? "Save edit" : "Send message"}
           aria-label={isEditing ? "Save edit" : "Send message"}

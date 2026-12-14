@@ -3,6 +3,7 @@ import { Prisma } from "../generated/prisma/client.js";
 import { AppError } from "../lib/error.js";
 import { sendToUser } from "../websocket/websocket.manager.js";
 import { sendPushNotification } from "./push.service.js";
+import { uploadImage, deleteImage } from "./cloudinary.service.js";
 import {
     getUnreadReminderDedupeKey,
     UNREAD_REMINDER_COOLDOWN_MS,
@@ -100,13 +101,38 @@ export async function createConversation(listingId: string, buyerId: string) {
 const MESSAGE_REPLY_SELECT = {
     id: true,
     content: true,
+    imageUrl: true,
     senderId: true,
     sequence: true,
     editedAt: true,
     version: true,
 } as const;
 
-export async function createMessage(conversationId: string, senderId: string, content: string, replyToId?: string) {
+const MESSAGE_SELECT = {
+    id: true,
+    content: true,
+    imageUrl: true,
+    conversationId: true,
+    senderId: true,
+    sequence: true,
+    editedAt: true,
+    version: true,
+    replyToId: true,
+    createdAt: true,
+    replyTo: { select: MESSAGE_REPLY_SELECT },
+} as const;
+
+export async function createMessage(
+    conversationId: string,
+    senderId: string,
+    content: string,
+    replyToId?: string,
+    imageFile?: Express.Multer.File
+) {
+    if (!content && !imageFile) {
+        throw new AppError("Message content or image is required", 400);
+    }
+
     const conversation = await prisma.conversation.findUnique({
         where: {
             id: conversationId,
@@ -145,55 +171,72 @@ export async function createMessage(conversationId: string, senderId: string, co
         throw new AppError("You are not a participant in this conversation", 403)
     }
 
+    if (replyToId) {
+        const quotedMessage = await prisma.message.findFirst({
+            where: { id: replyToId, conversationId: conversation.id },
+            select: { id: true },
+        });
+        if (!quotedMessage) {
+            throw new AppError("Replied message not found in this conversation", 404);
+        }
+    }
+
+    let uploadedImage: { secure_url: string; public_id: string } | null = null;
+    if (imageFile) {
+        uploadedImage = await uploadImage(imageFile.buffer, "selloncampus/chat");
+    }
+
     const recipientId = conversation.buyerId === senderId ? conversation.sellerId : conversation.buyerId;
     const senderName = conversation.buyerId === senderId ? conversation.buyer.name : conversation.seller.name;
     const listingTitle = conversation.listing.title;
 
-    const result = await prisma.$transaction(async (tx) => {
-        const updatedConversation = await tx.conversation.update({
-            where: {
-                id: conversation.id,
-            },
-            data: {
-                messageSequence: {
-                    increment: 1,
+    let result;
+    try {
+        result = await prisma.$transaction(async (tx) => {
+            const updatedConversation = await tx.conversation.update({
+                where: {
+                    id: conversation.id,
                 },
-            },
-            select: {
-                messageSequence: true,
-            }
-        });
-
-        if (replyToId) {
-            const quotedMessage = await tx.message.findFirst({
-                where: { id: replyToId, conversationId: conversation.id },
-                select: { id: true },
+                data: {
+                    messageSequence: {
+                        increment: 1,
+                    },
+                },
+                select: {
+                    messageSequence: true,
+                }
             });
-            if (!quotedMessage) {
-                throw new AppError("Replied message not found in this conversation", 404);
-            }
-        }
 
-        const message = await tx.message.create({
-            data: {
-                content,
-                conversationId: conversation?.id,
-                senderId,
-                sequence: updatedConversation.messageSequence,
-                ...(replyToId ? { replyToId } : {}),
-            },
-            include: {
-                replyTo: { select: MESSAGE_REPLY_SELECT },
-            },
-        });
-
-        const notification = await tx.notification.create({
-            data: {
-                message: "You have a new message",
-                userId: recipientId,
-                conversationId: conversation.id
+            if (replyToId) {
+                const quotedMessage = await tx.message.findFirst({
+                    where: { id: replyToId, conversationId: conversation.id },
+                    select: { id: true },
+                });
+                if (!quotedMessage) {
+                    throw new AppError("Replied message not found in this conversation", 404);
+                }
             }
-        });
+
+            const message = await tx.message.create({
+                data: {
+                    content,
+                    imageUrl: uploadedImage?.secure_url ?? null,
+                    imagePublicId: uploadedImage?.public_id ?? null,
+                    conversationId: conversation?.id,
+                    senderId,
+                    sequence: updatedConversation.messageSequence,
+                    ...(replyToId ? { replyToId } : {}),
+                },
+                select: MESSAGE_SELECT,
+            });
+
+            const notification = await tx.notification.create({
+                data: {
+                    message: uploadedImage && !content ? "Sent you a photo" : "You have a new message",
+                    userId: recipientId,
+                    conversationId: conversation.id
+                }
+            });
 
         await tx.conversation.update({
             where: {
@@ -259,17 +302,29 @@ export async function createMessage(conversationId: string, senderId: string, co
         }
 
         return { message, notification };
-    });
+        });
+    } catch (err) {
+        if (uploadedImage) {
+            await deleteImage(uploadedImage.public_id).catch((cleanupErr) => {
+                console.error("[ConversationService] Failed to cleanup uploaded chat image:", cleanupErr);
+            });
+        }
+        throw err;
+    }
 
     // 1. Live Websocket Notification (if user is live at the site)
 
     sendToUser(recipientId, { type: "message:new", data: result.message });
     sendToUser(recipientId, { type: "notification:new", data: result.notification });
 
+    const pushBody = content
+        ? (uploadedImage ? `📷 ${content}` : content)
+        : "📷 Sent a photo";
+
     // 2. OS Web Push Notification (if user exited tab, screen locked)
     sendPushNotification(recipientId, {
         title: `${senderName} • ${listingTitle}`,
-        body: content.length > 120 ? `${content.slice(0, 117)}...` : content,
+        body: pushBody.length > 120 ? `${pushBody.slice(0, 117)}...` : pushBody,
         tag: `conversation-${conversation.id}`,
         data: {
             url: `/conversations?conversationId=${conversation.id}`,
@@ -321,9 +376,7 @@ export async function getConversationMessages(conversationId: string, userId: st
             } : {}),
         },
 
-        include: {
-            replyTo: { select: MESSAGE_REPLY_SELECT },
-        },
+        select: MESSAGE_SELECT,
 
         orderBy: {
             sequence: "desc",
@@ -433,6 +486,7 @@ export async function getUserConversations(userId: string, limit: number, cursor
                 select: {
                     id: true,
                     content: true,
+                    imageUrl: true,
                     senderId: true,
                     sequence: true,
                     createdAt: true,
@@ -656,6 +710,7 @@ export async function getConversationById(conversationId: string, userId: string
                 select: {
                     id: true,
                     content: true,
+                    imageUrl: true,
                     senderId: true,
                     sequence: true,
                     createdAt: true,
@@ -716,11 +771,13 @@ export async function editMessage(conversationId: string, messageId: string, use
         select: {
             id: true,
             content: true,
+            imageUrl: true,
             conversationId: true,
             senderId: true,
             sequence: true,
             editedAt: true,
             version: true,
+            replyToId: true,
             createdAt: true,
             conversation: {
                 select: {
@@ -774,6 +831,7 @@ export async function editMessage(conversationId: string, messageId: string, use
 
         return tx.message.findUniqueOrThrow({
             where: { id: message.id },
+            select: MESSAGE_SELECT,
         });
     });
 

@@ -1,3 +1,4 @@
+/* eslint-disable @next/next/no-img-element */
 "use client";
 
 import * as React from "react";
@@ -6,13 +7,14 @@ import { ListingContextHeader } from "./listing-context-header";
 import { MessageBubble } from "./message-bubble";
 import { MessageInput } from "./message-input";
 import { PushNudgeBanner } from "./push-nudge-banner";
-import { MessageSquare, Loader2, AlertCircle, Bookmark, CheckCircle2 } from "lucide-react";
+import { MessageSquare, Loader2, AlertCircle, Bookmark, CheckCircle2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import toast from "react-hot-toast";
 
 export type ReplyToData = {
   id: string;
   content: string;
+  imageUrl?: string | null;
   senderId: string;
   sequence: number;
   editedAt?: string | null;
@@ -22,6 +24,7 @@ export type ReplyToData = {
 export type MessageData = {
   id: string;
   content: string;
+  imageUrl?: string | null;
   conversationId: string;
   senderId: string;
   sequence: number;
@@ -64,7 +67,11 @@ export interface MessagePanelProps {
   currentUserId: string | null;
   isLoadingMessages: boolean;
   isSending: boolean;
-  onSendMessage: (content: string, replyToId?: string) => Promise<boolean | void>;
+  onSendMessage: (
+    content: string,
+    replyToId?: string,
+    imageFile?: File | null
+  ) => Promise<boolean | void>;
   onEditMessage?: (messageId: string, content: string) => Promise<boolean>;
   editingMessage?: MessageData | null;
   onStartEdit?: (message: MessageData) => void;
@@ -122,8 +129,18 @@ export function MessagePanel({
   const [composeDrafts, setComposeDrafts] = React.useState<Record<string, string>>({});
   const [now, setNow] = React.useState(() => Date.now());
   const [highlightedMessageId, setHighlightedMessageId] = React.useState<string | null>(null);
+  const [previewImageUrl, setPreviewImageUrl] = React.useState<string | null>(null);
   const highlightTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const jumpRequestIdRef = React.useRef(0);
+
+  React.useEffect(() => {
+    if (!previewImageUrl) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPreviewImageUrl(null);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [previewImageUrl]);
 
   React.useEffect(() => {
     jumpRequestIdRef.current += 1;
@@ -392,6 +409,7 @@ export function MessagePanel({
                   <MessageBubble
                     messageId={msg.id}
                     content={msg.content}
+                    imageUrl={msg.imageUrl}
                     createdAt={msg.createdAt}
                     editedAt={msg.editedAt}
                     isCurrentUser={isCurrentUser}
@@ -399,6 +417,7 @@ export function MessagePanel({
                     peerLastReadSequence={peerLastReadSequence}
                     canEdit={
                       isCurrentUser &&
+                      Boolean(msg.content.trim()) &&
                       Boolean(onStartEdit) &&
                       now - new Date(msg.createdAt).getTime() <= EDIT_WINDOW_MS
                     }
@@ -408,6 +427,7 @@ export function MessagePanel({
                     replyAuthorName={msg.replyTo ? getAuthorLabel(msg.replyTo.senderId) : undefined}
                     onReply={onStartReply ? () => onStartReply(msg) : undefined}
                     onScrollToMessage={handleScrollToMessage}
+                    onPreviewImage={setPreviewImageUrl}
                     isHighlighted={highlightedMessageId === msg.id}
                   />
                 </React.Fragment>
@@ -449,6 +469,31 @@ export function MessagePanel({
         hasMessages={messages.length > 0}
         isSold={conversation.listing.status === "SOLD"}
       />
+
+      {previewImageUrl && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Image preview"
+          onClick={() => setPreviewImageUrl(null)}
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in-20 duration-150"
+        >
+          <button
+            type="button"
+            onClick={() => setPreviewImageUrl(null)}
+            aria-label="Close image preview"
+            className="absolute top-4 right-4 p-2 rounded-full bg-white/15 hover:bg-white/25 text-white transition-colors cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <img
+            src={previewImageUrl}
+            alt="Full size chat attachment"
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[85vh] max-w-full rounded-xl object-contain shadow-2xl"
+          />
+        </div>
+      )}
     </div>
   );
 }

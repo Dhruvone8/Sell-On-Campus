@@ -5,7 +5,7 @@ export const createConversationSchema = z.object({
 });
 
 export const createMessageSchema = z.object({
-  content: z.string().trim().min(1).max(1000),
+  content: z.string().trim().max(1000).optional().default(""),
   replyToId: z.string().uuid().optional(),
 });
 
