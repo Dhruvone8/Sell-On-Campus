@@ -127,20 +127,82 @@ export function MessagePanel({
     lastId: null,
   });
   const [composeDrafts, setComposeDrafts] = React.useState<Record<string, string>>({});
+  const [composeImages, setComposeImages] = React.useState<Record<string, File | null>>({});
   const [now, setNow] = React.useState(() => Date.now());
   const [highlightedMessageId, setHighlightedMessageId] = React.useState<string | null>(null);
   const [previewImageUrl, setPreviewImageUrl] = React.useState<string | null>(null);
   const highlightTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const jumpRequestIdRef = React.useRef(0);
+  const previewTriggerRef = React.useRef<HTMLElement | null>(null);
+  const previewDialogRef = React.useRef<HTMLDivElement>(null);
+  const previewCloseButtonRef = React.useRef<HTMLButtonElement>(null);
+
+  const openImagePreview = React.useCallback((url: string) => {
+    previewTriggerRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setPreviewImageUrl(url);
+  }, []);
+
+  const closeImagePreview = React.useCallback(() => {
+    setPreviewImageUrl(null);
+    const trigger = previewTriggerRef.current;
+    previewTriggerRef.current = null;
+    requestAnimationFrame(() => {
+      if (trigger?.isConnected) {
+        trigger.focus();
+      }
+    });
+  }, []);
 
   React.useEffect(() => {
     if (!previewImageUrl) return;
+
+    const focusFrame = requestAnimationFrame(() => {
+      previewCloseButtonRef.current?.focus();
+    });
+
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setPreviewImageUrl(null);
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeImagePreview();
+        return;
+      }
+
+      if (e.key === "Tab") {
+        const dialog = previewDialogRef.current;
+        if (!dialog) return;
+        const focusables = Array.from(
+          dialog.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )
+        );
+        if (focusables.length === 0) {
+          e.preventDefault();
+          dialog.focus();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+        if (!dialog.contains(active)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        } else if (e.shiftKey && active === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && active === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
+
     window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [previewImageUrl]);
+    return () => {
+      cancelAnimationFrame(focusFrame);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [previewImageUrl, closeImagePreview]);
 
   React.useEffect(() => {
     jumpRequestIdRef.current += 1;
@@ -427,7 +489,7 @@ export function MessagePanel({
                     replyAuthorName={msg.replyTo ? getAuthorLabel(msg.replyTo.senderId) : undefined}
                     onReply={onStartReply ? () => onStartReply(msg) : undefined}
                     onScrollToMessage={handleScrollToMessage}
-                    onPreviewImage={setPreviewImageUrl}
+                    onPreviewImage={openImagePreview}
                     isHighlighted={highlightedMessageId === msg.id}
                   />
                 </React.Fragment>
@@ -461,6 +523,12 @@ export function MessagePanel({
             prev[conversation.id] === draft ? prev : { ...prev, [conversation.id]: draft }
           )
         }
+        selectedImage={composeImages[conversation.id] ?? null}
+        onSelectedImageChange={(file) =>
+          setComposeImages((prev) =>
+            prev[conversation.id] === file ? prev : { ...prev, [conversation.id]: file }
+          )
+        }
         submissionError={submissionError}
         onDismissSubmissionError={onDismissSubmissionError}
         isSending={isSending}
@@ -472,17 +540,20 @@ export function MessagePanel({
 
       {previewImageUrl && (
         <div
+          ref={previewDialogRef}
+          tabIndex={-1}
           role="dialog"
           aria-modal="true"
           aria-label="Image preview"
-          onClick={() => setPreviewImageUrl(null)}
+          onClick={closeImagePreview}
           className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in-20 duration-150"
         >
           <button
+            ref={previewCloseButtonRef}
             type="button"
-            onClick={() => setPreviewImageUrl(null)}
+            onClick={closeImagePreview}
             aria-label="Close image preview"
-            className="absolute top-4 right-4 p-2 rounded-full bg-white/15 hover:bg-white/25 text-white transition-colors cursor-pointer"
+            className="absolute top-4 right-4 p-2 rounded-full bg-white/15 hover:bg-white/25 text-white transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
           >
             <X className="w-5 h-5" />
           </button>

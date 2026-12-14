@@ -26,6 +26,8 @@ export interface MessageInputProps {
   onCancelReply?: () => void;
   composeDraft?: string;
   onComposeDraftChange?: (draft: string) => void;
+  selectedImage?: File | null;
+  onSelectedImageChange?: (file: File | null) => void;
   submissionError?: string | null;
   onDismissSubmissionError?: () => void;
   isSending: boolean;
@@ -66,6 +68,8 @@ export function MessageInput({
   onCancelReply,
   composeDraft = "",
   onComposeDraftChange,
+  selectedImage = null,
+  onSelectedImageChange,
   submissionError = null,
   onDismissSubmissionError,
   isSending,
@@ -78,33 +82,32 @@ export function MessageInput({
   const [content, setContent] = React.useState(
     editingMessage ? editingMessage.content : composeDraft
   );
-  const [selectedImage, setSelectedImage] = React.useState<File | null>(null);
   const [imagePreviewUrl, setImagePreviewUrl] = React.useState<string | null>(null);
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
-  const previewUrlRef = React.useRef<string | null>(null);
   const editingId = editingMessage?.id ?? null;
   const replyingId = replyingToMessage?.id ?? null;
 
   React.useEffect(() => {
+    if (!selectedImage) {
+      const frame = requestAnimationFrame(() => setImagePreviewUrl(null));
+      return () => cancelAnimationFrame(frame);
+    }
+
+    const url = URL.createObjectURL(selectedImage);
+    const frame = requestAnimationFrame(() => setImagePreviewUrl(url));
     return () => {
-      if (previewUrlRef.current) {
-        URL.revokeObjectURL(previewUrlRef.current);
-      }
+      cancelAnimationFrame(frame);
+      URL.revokeObjectURL(url);
     };
-  }, []);
+  }, [selectedImage]);
 
   const clearSelectedImage = React.useCallback(() => {
-    if (previewUrlRef.current) {
-      URL.revokeObjectURL(previewUrlRef.current);
-      previewUrlRef.current = null;
-    }
-    setSelectedImage(null);
-    setImagePreviewUrl(null);
+    onSelectedImageChange?.(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
     }
-  }, []);
+  }, [onSelectedImageChange]);
 
   const handleImagePick = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -122,13 +125,7 @@ export function MessageInput({
       return;
     }
 
-    if (previewUrlRef.current) {
-      URL.revokeObjectURL(previewUrlRef.current);
-    }
-    const nextUrl = URL.createObjectURL(file);
-    previewUrlRef.current = nextUrl;
-    setSelectedImage(file);
-    setImagePreviewUrl(nextUrl);
+    onSelectedImageChange?.(file);
     if (submissionError) {
       onDismissSubmissionError?.();
     }
