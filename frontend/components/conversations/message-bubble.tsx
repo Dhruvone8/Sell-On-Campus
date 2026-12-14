@@ -1,13 +1,15 @@
+/* eslint-disable @next/next/no-img-element */
 "use client";
 
 import * as React from "react";
 import { cn } from "@/lib/utils";
-import { Check, CheckCheck, Pencil, Reply } from "lucide-react";
+import { Check, CheckCheck, Pencil, Reply, Camera } from "lucide-react";
 import type { ReplyToData } from "./message-panel";
 
 export interface MessageBubbleProps {
   messageId?: string;
   content: string;
+  imageUrl?: string | null;
   createdAt: string;
   editedAt?: string | null;
   isCurrentUser: boolean;
@@ -20,6 +22,7 @@ export interface MessageBubbleProps {
   replyAuthorName?: string;
   onReply?: () => void;
   onScrollToMessage?: (messageId: string) => void;
+  onPreviewImage?: (url: string) => void;
   isHighlighted?: boolean;
   className?: string;
 }
@@ -27,6 +30,7 @@ export interface MessageBubbleProps {
 export function MessageBubble({
   messageId,
   content,
+  imageUrl = null,
   createdAt,
   editedAt,
   isCurrentUser,
@@ -39,6 +43,7 @@ export function MessageBubble({
   replyAuthorName,
   onReply,
   onScrollToMessage,
+  onPreviewImage,
   isHighlighted = false,
   className,
 }: MessageBubbleProps) {
@@ -79,6 +84,8 @@ export function MessageBubble({
       <Reply className="w-3.5 h-3.5" />
     </button>
   ) : null;
+
+  const hasMediaOrReply = Boolean(replyTo || imageUrl);
 
   return (
     <div
@@ -128,7 +135,7 @@ export function MessageBubble({
           <div
             className={cn(
               "shadow-2xs transition-all min-w-0",
-              replyTo ? "p-1 rounded-xl" : "px-3.5 py-2 space-y-0.5 rounded-2xl",
+              hasMediaOrReply ? "p-1 rounded-xl" : "px-3.5 py-2 space-y-0.5 rounded-2xl",
               isCurrentUser
                 ? "bg-brand-500 text-white rounded-br-xs"
                 : "bg-white border border-charcoal-200/80 text-charcoal-900 rounded-bl-xs",
@@ -165,25 +172,54 @@ export function MessageBubble({
                   </span>
                   <span
                     className={cn(
-                      "block text-xs leading-snug truncate mt-0.5",
+                      "flex items-center gap-1 text-xs leading-snug truncate mt-0.5",
                       isCurrentUser ? "text-white/80" : "text-charcoal-600"
                     )}
                   >
-                    {replyTo.content}
+                    {replyTo.imageUrl && <Camera className="w-3 h-3 shrink-0 opacity-85" />}
+                    <span className="truncate">{replyTo.content || "Photo"}</span>
                   </span>
                 </span>
+                {replyTo.imageUrl && (
+                  <img
+                    src={replyTo.imageUrl}
+                    alt=""
+                    className="w-10 h-10 object-cover shrink-0 self-center mr-1 rounded"
+                  />
+                )}
+              </button>
+            )}
+
+            {imageUrl && (
+              <button
+                type="button"
+                onClick={() => onPreviewImage?.(imageUrl)}
+                aria-label="View attached image"
+                className={cn(
+                  "block w-full overflow-hidden rounded-lg cursor-pointer focus:outline-none focus:ring-2 focus:ring-brand-300",
+                  replyTo && "mt-1"
+                )}
+              >
+                <img
+                  src={imageUrl}
+                  alt={content || "Chat photo"}
+                  loading="lazy"
+                  className="w-full max-w-[240px] sm:max-w-[280px] max-h-64 object-cover rounded-lg bg-charcoal-100"
+                />
               </button>
             )}
 
             <div
               className={cn(
                 "flex flex-wrap items-end gap-x-2 gap-y-0.5 min-w-0",
-                replyTo && "px-2 pt-1.5 pb-1"
+                hasMediaOrReply && (content ? "px-2 pt-1.5 pb-1" : "px-2 pt-1 pb-0.5")
               )}
             >
-              <p className="min-w-0 max-w-full text-xs sm:text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-snug">
-                {content}
-              </p>
+              {content && (
+                <p className="min-w-0 max-w-full text-xs sm:text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-snug">
+                  {content}
+                </p>
+              )}
 
               <div
                 className={cn(

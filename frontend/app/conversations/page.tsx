@@ -559,6 +559,7 @@ function ConversationsContent() {
           lastMessage: {
             id: newMsg.id,
             content: newMsg.content,
+            imageUrl: newMsg.imageUrl ?? null,
             senderId: newMsg.senderId,
             sequence: newMsg.sequence,
             createdAt: newMsg.createdAt,
@@ -638,7 +639,11 @@ function ConversationsContent() {
   ]);
 
   // 5. Send message
-  const handleSendMessage = async (content: string, replyToId?: string): Promise<boolean> => {
+  const handleSendMessage = async (
+    content: string,
+    replyToId?: string,
+    imageFile?: File | null
+  ): Promise<boolean> => {
     const targetConversationId = selectedConversationId;
     if (!targetConversationId) return false;
 
@@ -646,15 +651,32 @@ function ConversationsContent() {
       setIsSendingMessage(true);
       setSubmissionError(null);
 
-      const res = await fetch(
-        `${API_URL}/api/conversations/${targetConversationId}/messages`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          credentials: "include",
-          body: JSON.stringify(replyToId ? { content, replyToId } : { content }),
-        }
-      );
+      let res: Response;
+      if (imageFile) {
+        const formData = new FormData();
+        formData.append("image", imageFile);
+        if (content) formData.append("content", content);
+        if (replyToId) formData.append("replyToId", replyToId);
+
+        res = await fetch(
+          `${API_URL}/api/conversations/${targetConversationId}/messages`,
+          {
+            method: "POST",
+            credentials: "include",
+            body: formData,
+          }
+        );
+      } else {
+        res = await fetch(
+          `${API_URL}/api/conversations/${targetConversationId}/messages`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "include",
+            body: JSON.stringify(replyToId ? { content, replyToId } : { content }),
+          }
+        );
+      }
 
       let data: Record<string, unknown> | null = null;
       try {
@@ -692,6 +714,7 @@ function ConversationsContent() {
           lastMessage: {
             id: newMsg.id,
             content: newMsg.content,
+            imageUrl: newMsg.imageUrl ?? null,
             senderId: newMsg.senderId,
             sequence: newMsg.sequence,
             createdAt: newMsg.createdAt,

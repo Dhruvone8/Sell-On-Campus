@@ -33,12 +33,17 @@ export function uploadListingImages(req: Request, res: Response, next: NextFunct
     });
 }
 
-export function uploadProfileImage(req: Request, res: Response, next: NextFunction) {
-    upload.single("image")(req, res, (error) => {
-        if (error) {
-            return handleMulterError(error, req, res, next);
-        }
+function uploadSingleImage(fieldName: string) {
+    return (req: Request, res: Response, next: NextFunction) => {
+        upload.single(fieldName)(req, res, (error) => {
+            if (error) {
+                return handleMulterError(error, req, res, next);
+            }
 
-        next();
-    });
+            next();
+        });
+    };
 }
+
+export const uploadProfileImage = uploadSingleImage("image");
+export const uploadChatImage = uploadSingleImage("image");

@@ -26,6 +26,7 @@ export type ConversationItemData = {
   lastMessage: {
     id: string;
     content: string;
+    imageUrl?: string | null;
     senderId: string;
     sequence: number;
     editedAt?: string | null;
@@ -141,7 +142,11 @@ export function ConversationItem({
             {isTyping
               ? "Typing..."
               : lastMessage
-                ? lastMessage.content
+                ? lastMessage.imageUrl && !lastMessage.content
+                  ? "📷 Photo"
+                  : lastMessage.imageUrl
+                    ? `📷 ${lastMessage.content}`
+                    : lastMessage.content
                 : "Start the conversation..."}
           </p>
 
