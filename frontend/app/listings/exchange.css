@@ -1,0 +1,24 @@
+.exchange :focus-visible {
+  outline: 2px solid var(--color-brand-700);
+  outline-offset: 3px;
+}
+.exchange nav button:focus-visible { outline-offset: -3px; }
+.exchange button, .exchange select { cursor: pointer; }
+html:has(.exchange-drawer[open]) { overflow: hidden; }
+.exchange-drawer {
+  translate: 0 100%;
+  transition: translate 220ms ease, display 220ms allow-discrete, overlay 220ms allow-discrete;
+}
+@media (min-width: 40rem) {
+  .exchange-drawer { translate: 100% 0; }
+}
+.exchange-drawer[open] { translate: 0 0; }
+@starting-style {
+  .exchange-drawer[open] { translate: 0 100%; }
+  @media (min-width: 40rem) {
+    .exchange-drawer[open] { translate: 100% 0; }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .exchange * { animation: none !important; transition: none !important; }
+}
