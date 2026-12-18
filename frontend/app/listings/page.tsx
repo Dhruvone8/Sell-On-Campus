@@ -1,7 +1,7 @@
 import * as React from "react";
 import type { Metadata } from "next";
 import { ListingsPageContent } from "./listings-content";
-import { Skeleton } from "@/components/ui/skeleton";
+import { MarketplaceGrid } from "@/components/marketplace/marketplace-grid";
 import { API_URL } from "@/lib/constants";
 import type { GetListingsResponse } from "@/lib/types";
 import type { ListingsFeedKeyParams } from "@/lib/query-keys";
@@ -127,21 +127,9 @@ export async function generateMetadata({
 
 function ListingsLoadingFallback() {
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 w-full space-y-6 animate-pulse">
-      <Skeleton className="h-20 w-full rounded-2xl" />
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        <div className="hidden lg:block lg:col-span-3">
-          <Skeleton className="h-96 w-full rounded-2xl" />
-        </div>
-        <div className="lg:col-span-9 space-y-6">
-          <Skeleton className="h-14 w-full rounded-2xl" />
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-            {Array.from({ length: 6 }).map((_, i) => (
-              <Skeleton key={i} className="aspect-square w-full rounded-2xl" />
-            ))}
-          </div>
-        </div>
-      </div>
+    <div className="mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8">
+      <div className="h-96 sm:h-80" />
+      <MarketplaceGrid listings={[]} layout="grid" isLoading hasActiveFilters={false} />
     </div>
   );
 }

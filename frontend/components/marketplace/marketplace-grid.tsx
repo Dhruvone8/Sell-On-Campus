@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { Listing } from "@/lib/types";
-import { ListingCard, ListingCardSkeleton } from "@/components/listings/listing-card";
+import { ExchangeCard, ExchangeSkeleton } from "./exchange-card";
 import { PackageSearch, PlusCircle, RotateCcw } from "lucide-react";
 
 export interface MarketplaceGridProps {
@@ -11,7 +11,7 @@ export interface MarketplaceGridProps {
   isLoading: boolean;
   isUpdating?: boolean;
   layout: "grid" | "list";
-  onResetFilters: () => void;
+  onResetFilters?: () => void;
   hasActiveFilters: boolean;
 }
 
@@ -23,29 +23,9 @@ export function MarketplaceGrid({
   onResetFilters,
   hasActiveFilters,
 }: MarketplaceGridProps) {
-  if (isLoading) {
+  if (!isLoading && !isUpdating && listings.length === 0) {
     return (
-      <div
-        className={
-          layout === "grid"
-            ? "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5"
-            : "flex flex-col gap-4"
-        }
-      >
-        {Array.from({ length: 6 }).map((_, idx) => (
-          <ListingCardSkeleton
-            key={idx}
-            aspectRatio="square"
-            layout={layout}
-          />
-        ))}
-      </div>
-    );
-  }
-
-  if (listings.length === 0) {
-    return (
-      <div className="bg-white rounded-3xl border border-charcoal-200 p-10 sm:p-14 text-center max-w-lg mx-auto shadow-xs">
+      <div className="px-4 py-14 text-center">
         <div className="w-14 h-14 rounded-2xl bg-charcoal-100 text-charcoal-500 flex items-center justify-center mx-auto mb-4">
           <PackageSearch className="w-7 h-7 stroke-[1.5]" />
         </div>
@@ -82,37 +62,15 @@ export function MarketplaceGrid({
   }
 
   return (
-    <div className="relative">
-      {isUpdating && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="mb-3 flex items-center gap-2 rounded-lg border border-brand-500/20 bg-brand-50/70 px-3 py-2 text-xs font-medium text-brand-700 dark:bg-brand-950/30 dark:text-brand-300"
-        >
-          <span className="h-2 w-2 animate-pulse rounded-full bg-brand-500" />
-          <span>Updating results for your selected filters...</span>
-        </div>
-      )}
-      <div
-        className={
-          layout === "grid"
-            ? `grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 transition-opacity duration-200 ${
-                isUpdating ? "opacity-60 pointer-events-none" : ""
-              }`
-            : `flex flex-col gap-4 transition-opacity duration-200 ${
-                isUpdating ? "opacity-60 pointer-events-none" : ""
-              }`
-        }
-      >
-        {listings.map((item) => (
-          <ListingCard
-            key={item.id}
-            listing={item}
-            aspectRatio="square"
-            layout={layout}
-          />
-        ))}
-      </div>
+    <div aria-busy={isLoading || isUpdating} className={layout === "grid"
+      ? "grid grid-cols-1 gap-x-4 gap-y-8 min-[340px]:grid-cols-2 sm:gap-x-6 md:grid-cols-3 lg:grid-cols-4"
+      : "grid grid-cols-1 gap-6"}>
+      {isLoading || isUpdating ? (
+        <>
+          <span role="status" className="sr-only">Loading listings</span>
+          {Array.from({ length: 12 }, (_, index) => <ExchangeSkeleton key={index} layout={layout} />)}
+        </>
+      ) : listings.map(item => <ExchangeCard key={item.id} listing={item} layout={layout} />)}
     </div>
   );
 }

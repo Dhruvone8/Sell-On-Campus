@@ -1,12 +1,12 @@
 "use client";
 
+import "./exchange.css";
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { GetListingsResponse, ListingPagination } from "@/lib/types";
 import {
   MarketplaceHeader,
-  FilterSidebar,
-  MobileFilterDrawer,
+
   MarketplaceControls,
   MarketplaceGrid,
   MarketplacePagination,
@@ -51,10 +51,11 @@ export function ListingsPageContent({
 
   // Layout mode
   const [layout, setLayout] = React.useState<"grid" | "list">("grid");
-  const [isMobileDrawerOpen, setIsMobileDrawerOpen] = React.useState(false);
 
   const {
     data,
+    isError,
+    refetch,
     isPending: isLoading,
     isPlaceholderData,
     isFetching,
@@ -79,15 +80,7 @@ export function ListingsPageContent({
     totalPages: 1,
   };
 
-  // Compute active non-default filter count
-  const activeFilterCount = React.useMemo(() => {
-    let count = 0;
-    if (filters.search) count++;
-    if (filters.category) count++;
-    if (filters.condition) count++;
-    if (filters.minPrice || filters.maxPrice) count++;
-    return count;
-  }, [filters]);
+  const hasActiveFilters = Boolean(search || category || condition || minPrice || maxPrice);
 
   const buildUrlWithFilters = React.useCallback(
     (newFilters: Partial<FilterValues>, newPage = 1) => {
@@ -126,75 +119,47 @@ export function ListingsPageContent({
 
   const handlePageChange = (page: number) => {
     updateUrlWithFilters({}, page);
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    window.scrollTo({ top: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 w-full overflow-x-hidden">
-      {/* Campus Status Banner */}
-      <MarketplaceHeader
-        onOpenMobileFilters={() => setIsMobileDrawerOpen(true)}
-        activeFilterCount={activeFilterCount}
-      />
-
-      {/* Main Workspace (Sticky Filter + Listings Grid) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        {/* Left Sticky Filter Panel (Desktop) */}
-        <aside className="lg:col-span-3 w-full lg:sticky lg:top-20 z-10 hidden lg:block">
-          <FilterSidebar
-            filters={filters}
-            onFilterChange={handleFilterChange}
-            onResetFilters={handleResetFilters}
-            activeFilterCount={activeFilterCount}
-          />
-        </aside>
-
-        {/* Right Listings Section */}
-        <section className="lg:col-span-9 flex flex-col gap-6 w-full">
-          <h2 className="sr-only">Marketplace Listings</h2>
-          {/* Controls & Meta Bar */}
-          <MarketplaceControls
-            totalItems={pagination.total}
-            filters={filters}
-            onFilterChange={handleFilterChange}
-            layout={layout}
-            onLayoutChange={setLayout}
-          />
-
-          {/* Listings Grid or List or Skeletons or Empty */}
-          <MarketplaceGrid
-            listings={listings}
-            isLoading={isLoading}
-            isUpdating={isTransitioning}
-            layout={layout}
-            onResetFilters={handleResetFilters}
-            hasActiveFilters={activeFilterCount > 0}
-          />
-
-          {/* Pagination Controls */}
-          {!isLoading && pagination.totalPages > 1 && (
-            <MarketplacePagination
-              currentPage={currentPage}
-              totalPages={pagination.totalPages}
-              totalItems={pagination.total}
-              currentCount={listings.length}
-              isLoading={isTransitioning}
-              getPageHref={(page) => buildUrlWithFilters({}, page)}
-              onPageChange={handlePageChange}
-            />
-          )}
-        </section>
-      </div>
-
-      {/* Mobile Filters Slide-over */}
-      <MobileFilterDrawer
-        isOpen={isMobileDrawerOpen}
-        onClose={() => setIsMobileDrawerOpen(false)}
+    <div className="exchange mx-auto w-full max-w-7xl px-4 pb-12 sm:px-6 lg:px-8">
+      <MarketplaceHeader category={category} onFilterChange={handleFilterChange} />
+      <MarketplaceControls
+        totalItems={data && !isTransitioning ? pagination.total : undefined}
         filters={filters}
         onFilterChange={handleFilterChange}
         onResetFilters={handleResetFilters}
-        activeFilterCount={activeFilterCount}
+        layout={layout}
+        onLayoutChange={setLayout}
       />
+      {isError && (
+        <div role="alert" className="py-10 text-center">
+          <p className="font-bold">We couldn’t load the latest listings.</p>
+          <button className="mt-3 font-semibold text-brand-700 underline" onClick={() => refetch()}>Try again</button>
+        </div>
+      )}
+      {(!isError || data) && (
+        <MarketplaceGrid
+          listings={listings}
+          isLoading={isLoading}
+          isUpdating={isTransitioning}
+          layout={layout}
+          onResetFilters={handleResetFilters}
+          hasActiveFilters={hasActiveFilters}
+        />
+      )}
+      {!isLoading && pagination.totalPages > 1 && (
+        <MarketplacePagination
+          currentPage={currentPage}
+          totalPages={pagination.totalPages}
+          totalItems={pagination.total}
+          currentCount={listings.length}
+          isLoading={isTransitioning}
+          getPageHref={(page) => buildUrlWithFilters({}, page)}
+          onPageChange={handlePageChange}
+        />
+      )}
     </div>
   );
 }
