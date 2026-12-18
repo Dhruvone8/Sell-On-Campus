@@ -27,6 +27,15 @@ export const CATEGORY_ITEMS = [
   { label: "Lab & Stationery", key: "Stationery", icon: FlaskConical },
 ];
 
+export function normalizeCategoryKey(category?: string): string {
+  const raw = (category || "").trim();
+  if (!raw) return "";
+  const match = CATEGORY_ITEMS.find(
+    (item) => item.key.toLowerCase() === raw.toLowerCase()
+  );
+  return match ? match.key : raw;
+}
+
 export const CONDITION_OPTIONS = [
   { label: "All Conditions", value: undefined },
   { label: "Brand New", value: "NEW" as const },

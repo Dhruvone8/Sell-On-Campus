@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import { SlidersHorizontal, X } from "lucide-react";
-import { CATEGORY_ITEMS, CONDITION_OPTIONS, PRICE_PRESETS, type FilterValues } from "./filters";
+import { CATEGORY_ITEMS, CONDITION_OPTIONS, PRICE_PRESETS, normalizeCategoryKey, type FilterValues } from "./filters";
 
 const field = "mt-2 block w-full rounded-lg border border-charcoal-300 bg-white p-3 text-base font-medium";
 
@@ -14,6 +14,7 @@ export function FilterDrawer({ filters, onFilterChange, count }: {
   const dialog = useRef<HTMLDialogElement>(null);
   const [draft, setDraft] = useState<FilterValues>(filters);
   const change = (values: FilterValues) => setDraft({ ...draft, ...values });
+  const selectedCategory = normalizeCategoryKey(draft.category);
   const draftCount = [draft.search, draft.category, draft.condition, draft.minPrice || draft.maxPrice].filter(Boolean).length;
 
   return (
@@ -43,8 +44,8 @@ export function FilterDrawer({ filters, onFilterChange, count }: {
               <span className="truncate">Remove “{draft.search}”</span><X size={16} />
             </button>}
             <label className="block">Category
-              <select className={field} value={draft.category || ""} onChange={e => change({ category: e.target.value || undefined })}>
-                {draft.category && !CATEGORY_ITEMS.some(item => item.key === draft.category) && <option>{draft.category}</option>}
+              <select className={field} value={selectedCategory} onChange={e => change({ category: e.target.value || undefined })}>
+                {selectedCategory && !CATEGORY_ITEMS.some(item => item.key === selectedCategory) && <option value={selectedCategory}>{selectedCategory}</option>}
                 {CATEGORY_ITEMS.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}
               </select>
             </label>

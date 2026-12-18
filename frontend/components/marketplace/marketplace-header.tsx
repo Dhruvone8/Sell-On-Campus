@@ -1,9 +1,10 @@
-import { CATEGORY_ITEMS, type FilterValues } from "./filters";
+import { CATEGORY_ITEMS, normalizeCategoryKey, type FilterValues } from "./filters";
 
 export function MarketplaceHeader({ category, onFilterChange }: {
   category?: string;
   onFilterChange: (changes: FilterValues) => void;
 }) {
+  const selectedCategory = normalizeCategoryKey(category);
   return (
     <>
       <header className="flex flex-col gap-4 py-7 sm:flex-row sm:items-end sm:justify-between lg:py-9">
@@ -22,7 +23,7 @@ export function MarketplaceHeader({ category, onFilterChange }: {
       </header>
       <nav aria-label="Listing categories" className="no-scrollbar flex justify-between gap-6 overflow-x-auto border-b border-charcoal-200">
         {CATEGORY_ITEMS.map(({ key, label, icon: Icon }) => (
-          <button key={key} aria-pressed={(category || "") === key}
+          <button key={key} aria-pressed={selectedCategory === key}
             onClick={() => onFilterChange({ category: key || undefined })}
             className="flex shrink-0 items-center gap-2 border-b-2 border-transparent py-4 text-xs font-bold text-charcoal-600 transition-colors hover:text-brand-700 aria-pressed:border-brand-500 aria-pressed:text-brand-700 xl:text-[13px]">
             <Icon size={18} />{label}
