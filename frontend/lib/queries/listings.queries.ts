@@ -7,7 +7,7 @@ import {
   keepPreviousData,
 } from "@tanstack/react-query";
 import { API_URL } from "@/lib/constants";
-import { fetchApiJson } from "@/lib/query-client";
+import { ApiError, fetchApiJson } from "@/lib/query-client";
 import { queryKeys, ListingsFeedKeyParams } from "@/lib/query-keys";
 import { useAuthStore } from "@/lib/stores/auth.store";
 import type {
@@ -45,6 +45,17 @@ export function useCategories() {
   });
 }
 
+function retryOnColdStart(failureCount: number, error: unknown): boolean {
+  if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+    return false;
+  }
+  return failureCount < 4;
+}
+
+function retryDelayBackoff(attemptIndex: number): number {
+  return Math.min(2000 * 2 ** attemptIndex, 10_000);
+}
+
 export function useRecentListings(limit = 8, initialData?: Listing[]) {
   return useQuery({
     queryKey: queryKeys.listings.recent(limit),
@@ -55,6 +66,8 @@ export function useRecentListings(limit = 8, initialData?: Listing[]) {
       return data.listings || [];
     },
     initialData,
+    retry: retryOnColdStart,
+    retryDelay: retryDelayBackoff,
   });
 }
 
@@ -116,6 +129,8 @@ export function useListingsFeed(
     },
     initialData: matchesInitial ? initialFeed?.data : undefined,
     placeholderData: keepPreviousData,
+    retry: retryOnColdStart,
+    retryDelay: retryDelayBackoff,
   });
 }
 

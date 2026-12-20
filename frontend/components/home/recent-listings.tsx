@@ -11,6 +11,7 @@ export function RecentListings({ initialListings }: { initialListings?: Listing[
   const {
     data: listings = [],
     isPending: isLoading,
+    failureCount,
     error,
     refetch,
   } = useRecentListings(8, initialListings);
@@ -45,10 +46,18 @@ export function RecentListings({ initialListings }: { initialListings?: Listing[
 
       {/* Grid or Skeletons or Empty State */}
       {isLoading ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-6">
-          {Array.from({ length: 4 }).map((_, idx) => (
-            <ListingCardSkeleton key={idx} aspectRatio="4/3" />
-          ))}
+        <div className="space-y-4">
+          {failureCount > 0 && (
+            <p className="text-xs font-medium text-charcoal-500 flex items-center gap-2">
+              <span className="inline-block h-2 w-2 rounded-full bg-brand-400 animate-pulse" />
+              Waking up the campus server — this can take a few seconds on first visit.
+            </p>
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-6">
+            {Array.from({ length: 4 }).map((_, idx) => (
+              <ListingCardSkeleton key={idx} aspectRatio="4/3" />
+            ))}
+          </div>
         </div>
       ) : listings.length > 0 ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-6">
