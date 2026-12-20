@@ -1,4 +1,4 @@
-import "dotenv/config";
+import { env } from "./config/env.js";
 import http from "http";
 import app from "./app.js";
 import { initializeWebSocketServer, closeWebSocketServer } from "./websocket/websocket.server.js";
@@ -10,7 +10,46 @@ import redis from "./lib/cache/redis.js";
 import { prisma } from "./lib/prisma.js";
 import { closeEmailWorker } from "./workers/email.worker.js";
 
-const PORT = process.env.PORT || 5000;
+const PORT = env.PORT;
+
+async function verifyDatabaseConnection(timeoutMs = 5000): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      prisma.$queryRaw`SELECT 1`,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`Database ping timed out after ${timeoutMs}ms`)),
+          timeoutMs
+        );
+        timer.unref();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+try {
+  await verifyDatabaseConnection();
+  console.log("Connected to PostgreSQL successfully");
+} catch (error) {
+  console.error("[Server] Fatal: PostgreSQL connectivity check failed during startup:", error);
+  await Promise.race([
+    Promise.allSettled([
+      closeEmailWorker(),
+      emailQueue.close(),
+      connection.quit(),
+      prisma.$disconnect(),
+    ]),
+    new Promise((resolve) => {
+      const t = setTimeout(resolve, 2000);
+      t.unref();
+    }),
+  ]);
+  connection.disconnect();
+  process.exit(1);
+}
 
 const server = http.createServer(app);
 

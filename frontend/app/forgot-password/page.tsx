@@ -62,8 +62,8 @@ export default function ForgotPasswordPage() {
   async function handleVerifyOtp(e: React.FormEvent) {
     e.preventDefault();
 
-    if (otp.length !== 4) {
-      toast.error("Please enter the complete 4-digit code.");
+    if (otp.length !== 6) {
+      toast.error("Please enter the complete 6-digit code.");
       return;
     }
 
@@ -131,8 +131,8 @@ export default function ForgotPasswordPage() {
         title={step === "EMAIL" ? "Forgot Password" : "Enter Verification Code"}
         subtitle={
           step === "EMAIL"
-            ? "Enter your registered campus email and we will send a 4-digit reset code"
-            : `Enter the 4-digit code sent to ${email}`
+            ? "Enter your registered campus email and we will send a 6-digit reset code"
+            : `Enter the 6-digit code sent to ${email}`
         }
         footer={
           <div className="flex items-center justify-center">
@@ -177,7 +177,7 @@ export default function ForgotPasswordPage() {
           <form onSubmit={handleVerifyOtp} className="space-y-5">
             <div>
               <label className="block text-center text-xs font-semibold uppercase tracking-wider text-charcoal-700 mb-2">
-                4-Digit Reset Code
+                6-Digit Reset Code
               </label>
               <OtpInput
                 value={otp}
@@ -191,7 +191,7 @@ export default function ForgotPasswordPage() {
               variant="primary"
               size="lg"
               loading={loading}
-              disabled={otp.length !== 4}
+              disabled={otp.length !== 6}
               className="w-full"
             >
               Verify Code & Continue

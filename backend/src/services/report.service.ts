@@ -1,4 +1,5 @@
 import { prisma } from "../lib/prisma.js";
+import { env } from "../config/env.js";
 import { AppError } from "../lib/error.js";
 import { deleteCache } from "../lib/cache/cache.js";
 import {
@@ -132,8 +133,8 @@ export async function createReport(input: CreateReportInput) {
             adminEmails.add(admin.email);
         }
 
-        if (process.env.ADMIN_EMAIL) {
-            adminEmails.add(process.env.ADMIN_EMAIL);
+        if (env.ADMIN_EMAIL) {
+            adminEmails.add(env.ADMIN_EMAIL);
         }
 
         const emailList = Array.from(adminEmails);
@@ -281,47 +282,59 @@ interface ResolveReportInput {
 export async function resolveReport(input: ResolveReportInput) {
     const { reportId, adminId, action, notes } = input;
 
-    const report = await prisma.report.findUnique({
-        where: { id: reportId },
-        select: {
-            id: true,
-            status: true,
-            reason: true,
-            listingId: true,
-            reportedUserId: true,
-            listing: {
-                select: { id: true, title: true, seller: { select: { id: true, email: true } } },
-            },
-            reportedUser: {
-                select: { id: true, email: true },
-            },
-        },
-    });
+    // Lock the report row and run validation + status transition + moderation actions atomically
+    // so concurrent admin requests or retries cannot resolve the same report twice.
+    const resolved = await prisma.$transaction(async (tx) => {
+        const lockedRows = await tx.$queryRaw<{ id: string; status: string }[]>`
+            SELECT id, status::text AS status FROM "Report" WHERE id = ${reportId} FOR UPDATE
+        `;
+        const locked = lockedRows[0];
 
-    if (!report) {
-        throw new AppError("Report not found", 404);
-    }
+        if (!locked) {
+            throw new AppError("Report not found", 404);
+        }
 
-    if (report.status === "RESOLVED") {
-        throw new AppError("This report has already been resolved", 400);
-    }
+        if (locked.status === "RESOLVED") {
+            throw new AppError("This report has already been resolved", 409);
+        }
 
-    const targetUser = report.listing
-        ? { id: report.listing.seller.id, email: report.listing.seller.email }
-        : report.reportedUser;
-
-    if (action === "LISTING_REMOVED" && !report.listingId) {
-        throw new AppError("Cannot remove listing: report is not associated with a listing", 400);
-    }
-
-    if ((action === "USER_SUSPENDED" || action === "USER_BANNED") && !targetUser) {
-        throw new AppError("Cannot suspend or ban user: report is not associated with a user", 400);
-    }
-
-    // Run report resolution and database moderation actions in the same transaction
-    await prisma.$transaction(async (tx) => {
-        await tx.report.update({
+        const report = await tx.report.findUnique({
             where: { id: reportId },
+            select: {
+                id: true,
+                reason: true,
+                listingId: true,
+                reportedUserId: true,
+                listing: {
+                    select: { id: true, title: true, seller: { select: { id: true, email: true } } },
+                },
+                reportedUser: {
+                    select: { id: true, email: true },
+                },
+            },
+        });
+
+        if (!report) {
+            throw new AppError("Report not found", 404);
+        }
+
+        const targetUser = report.listing
+            ? { id: report.listing.seller.id, email: report.listing.seller.email }
+            : report.reportedUser;
+
+        if (action === "LISTING_REMOVED" && !report.listingId) {
+            throw new AppError("Cannot remove listing: report is not associated with a listing", 400);
+        }
+
+        if ((action === "USER_SUSPENDED" || action === "USER_BANNED") && !targetUser) {
+            throw new AppError("Cannot suspend or ban user: report is not associated with a user", 400);
+        }
+
+        const updated = await tx.report.updateMany({
+            where: {
+                id: reportId,
+                status: { not: "RESOLVED" },
+            },
             data: {
                 status: "RESOLVED",
                 actionTaken: action,
@@ -330,6 +343,10 @@ export async function resolveReport(input: ResolveReportInput) {
                 resolvedAt: new Date(),
             },
         });
+
+        if (updated.count === 0) {
+            throw new AppError("This report has already been resolved", 409);
+        }
 
         switch (action) {
             case "DISMISSED":
@@ -359,7 +376,7 @@ export async function resolveReport(input: ResolveReportInput) {
                     await tx.listing.updateMany({
                         where: {
                             sellerId: targetUser.id,
-                            status: "ACTIVE",
+                            status: { in: ["ACTIVE", "RESERVED"] },
                         },
                         data: { status: "REMOVED_BY_ADMIN" },
                     });
@@ -367,7 +384,11 @@ export async function resolveReport(input: ResolveReportInput) {
                 break;
             }
         }
+
+        return { report, targetUser };
     });
+
+    const { report, targetUser } = resolved;
 
     // Invalidate caches after database transaction succeeds
     if (action === "LISTING_REMOVED") {

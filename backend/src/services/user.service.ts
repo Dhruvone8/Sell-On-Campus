@@ -1,6 +1,7 @@
 import { prisma } from "../lib/prisma.js";
 import { AppError } from "../lib/error.js";
 import { uploadImage, deleteImage } from "./cloudinary.service.js";
+import { isAllowedProfileImageUrl } from "../validators/user.validator.js";
 
 const SAFE_USER_SELECT = {
   id: true,
@@ -68,6 +69,9 @@ export async function updateUserProfile(
   } else if (data.removeProfileImage) {
     nextProfileImageUrl = null;
   } else if ("profileImageUrl" in data) {
+    if (data.profileImageUrl !== null && data.profileImageUrl !== undefined && !isAllowedProfileImageUrl(data.profileImageUrl)) {
+      throw new AppError("profileImageUrl must be a valid HTTPS Cloudinary image URL for this application", 400);
+    }
     nextProfileImageUrl = data.profileImageUrl;
   }
 

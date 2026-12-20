@@ -4,10 +4,12 @@ import { cleanupOtp, requestOtp, verifyOtpCode } from "../services/auth/otp.serv
 import { sendPasswordResetOtpEmail, sendRegistrationOtpEmail } from "../services/email/email.service.js";
 import argon2 from "argon2";
 import {
-    createAccessToken, createPasswordResetToken, createRefreshToken, verifyPasswordResetToken, verifyRefreshToken
+    createAccessToken, createPasswordResetToken, createRefreshToken, verifyAccessToken, verifyPasswordResetToken, verifyRefreshToken
 } from "../lib/auth/tokens.js";
 import { setAuthCookies, setAccessTokenCookie, clearAuthCookies } from "../lib/auth/cookies.js";
 import { normalizeEmail, isCollegeEmail } from "../lib/validation/email.js";
+import { isValidPushEndpoint } from "../validators/notification.validator.js";
+import { OTP_LENGTH, OTP_REGEX } from "../lib/auth/otp.js";
 
 export async function requestRegistrationOtp(req: Request, res: Response) {
     try {
@@ -62,8 +64,8 @@ export async function verifyRegistrationOtp(req: Request, res: Response) {
             return res.status(400).json({ message: "Email is required" });
         }
 
-        if (typeof otp !== "string" || !/^\d{4}$/.test(otp)) {
-            return res.status(400).json({ message: "A valid 4-digit OTP code is required" });
+        if (typeof otp !== "string" || !OTP_REGEX.test(otp)) {
+            return res.status(400).json({ message: `A valid ${OTP_LENGTH}-digit OTP code is required` });
         }
 
         const isVerified = await verifyOtpCode(normalizedEmail, otp, "REGISTRATION");
@@ -272,14 +274,41 @@ export async function refreshAccessToken(req: Request, res: Response) {
 
 export async function logout(req: Request, res: Response) {
     try {
-        const { endpoint } = req.body || {};
-        if (endpoint && typeof endpoint === "string") {
-            await prisma.pushSubscription.deleteMany({
-                where: { endpoint },
-            }).catch(() => {});
+        const endpoint = req.body?.endpoint;
+        if (typeof endpoint === "string" && isValidPushEndpoint(endpoint)) {
+            let userId: string | null = null;
+
+            const accessToken = req.cookies?.accessToken;
+            if (typeof accessToken === "string" && accessToken) {
+                try {
+                    const { payload } = await verifyAccessToken(accessToken);
+                    if (payload.type === "access" && typeof payload.sub === "string") {
+                        userId = payload.sub;
+                    }
+                } catch {
+                    // Access token expired/invalid; fall back to refresh token
+                }
+            }
+
+            if (!userId) {
+                const refreshToken = req.cookies?.refreshToken;
+                if (typeof refreshToken === "string" && refreshToken) {
+                    try {
+                        userId = await verifyRefreshToken(refreshToken);
+                    } catch {
+                        // Unauthenticated logout; do not delete any DB records
+                    }
+                }
+            }
+
+            if (userId) {
+                await prisma.pushSubscription.deleteMany({
+                    where: { endpoint, userId },
+                }).catch(() => {});
+            }
         }
     } catch {
-        // ignore errors
+        // ignore errors so cookies are always cleared
     } finally {
         clearAuthCookies(res);
         return res.status(200).json({ message: "Logout Successful" });
@@ -343,6 +372,10 @@ export async function verifyPasswordResetOtp(req: Request, res: Response) {
             return res.status(400).json({ message: "Email must be a valid VIT email address" });
         }
 
+        if (typeof otp !== "string" || !OTP_REGEX.test(otp)) {
+            return res.status(400).json({ message: `A valid ${OTP_LENGTH}-digit OTP code is required` });
+        }
+
         const isValid = await verifyOtpCode(normalizedEmail, otp, "PASSWORD_RESET");
 
         if (!isValid) {
@@ -356,7 +389,7 @@ export async function verifyPasswordResetOtp(req: Request, res: Response) {
         })
 
         if (!user) {
-            return res.status(400).json({ message: "Invalid or expired OTP " });
+            return res.status(400).json({ message: "Invalid or expired OTP" });
         }
 
         const resetToken = await createPasswordResetToken(user.id);

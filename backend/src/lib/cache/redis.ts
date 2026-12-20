@@ -1,9 +1,8 @@
 import { createClient } from "redis";
-
-const redisUrl = process.env.REDIS_URL || "redis://localhost:6379";
+import { env } from "../../config/env.js";
 
 const redis = createClient({
-    url: redisUrl,
+    url: env.REDIS_URL,
     socket: {
         reconnectStrategy: (retries) => {
             if (retries > 3) {

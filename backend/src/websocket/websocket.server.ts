@@ -4,6 +4,7 @@ import { verifyAccessToken } from "../lib/auth/tokens.js";
 import { getAccessTokenFromCookie } from "./websocket.auth.js";
 import { addUserSocket, removeUserSocket, sendToUser } from "./websocket.manager.js";
 import { isAllowedOrigin } from "../utils/origin.util.js";
+import { isProduction } from "../config/env.js";
 import { prisma } from "../lib/prisma.js";
 
 interface AliveWebSocket extends WebSocket {
@@ -63,7 +64,7 @@ export function initializeWebSocketServer(server: Server) {
             }
 
             // In production, require origin header from web clients
-            if (process.env.NODE_ENV === "production" && !origin) {
+            if (isProduction && !origin) {
                 console.warn("[WebSocket] Blocked connection with missing Origin header in production");
                 socket.close(1008, "Origin header required");
                 return;

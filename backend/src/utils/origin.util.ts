@@ -1,14 +1,14 @@
-const isProduction = process.env.NODE_ENV === "production";
+import { env, isProduction } from "../config/env.js";
 
 export function getAllowedOrigins(): string[] {
     const configuredOrigins: string[] = [];
 
-    if (process.env.FRONTEND_URL) {
-        configuredOrigins.push(process.env.FRONTEND_URL.trim().replace(/\/$/, ""));
+    if (env.FRONTEND_URL) {
+        configuredOrigins.push(env.FRONTEND_URL.trim().replace(/\/$/, ""));
     }
 
-    if (process.env.ALLOWED_ORIGINS) {
-        const parts = process.env.ALLOWED_ORIGINS.split(",")
+    if (env.ALLOWED_ORIGINS) {
+        const parts = env.ALLOWED_ORIGINS.split(",")
             .map((o) => o.trim().replace(/\/$/, ""))
             .filter(Boolean);
         configuredOrigins.push(...parts);
@@ -27,12 +27,13 @@ export function isAllowedOrigin(origin?: string): boolean {
         return true;
     }
 
-    // Optional: Allow Vercel preview deployments if explicitly enabled via environment variable
-    if (process.env.ALLOW_VERCEL_PREVIEWS === "true") {
-        if (
-            /^https:\/\/[a-z0-9-]+(\.vercel\.app)$/i.test(normalized) ||
-            /^https:\/\/[a-z0-9-]+-[a-z0-9-]+\.vercel\.app$/i.test(normalized)
-        ) {
+    // Optional: Allow Vercel preview deployments scoped strictly to this project's prefix
+    if (env.ALLOW_VERCEL_PREVIEWS && env.VERCEL_PROJECT_PREFIX) {
+        const previewPattern = new RegExp(
+            `^https://${env.VERCEL_PROJECT_PREFIX}(?:-[a-z0-9-]+)?\\.vercel\\.app$`,
+            "i"
+        );
+        if (previewPattern.test(normalized)) {
             return true;
         }
     }

@@ -1,16 +1,11 @@
 import { SignJWT, jwtVerify } from "jose";
+import { env } from "../../config/env.js";
 
-const accessSecret = new TextEncoder().encode(
-  process.env.JWT_ACCESS_SECRET!,
-);
+const accessSecret = new TextEncoder().encode(env.JWT_ACCESS_SECRET);
 
-const refreshSecret = new TextEncoder().encode(
-  process.env.JWT_REFRESH_SECRET!,
-);
+const refreshSecret = new TextEncoder().encode(env.JWT_REFRESH_SECRET);
 
-const resetSecret = new TextEncoder().encode(
-  process.env.JWT_RESET_SECRET!,
-)
+const resetSecret = new TextEncoder().encode(env.JWT_RESET_SECRET);
 
 export async function createAccessToken(userId: string) {
   return new SignJWT({

@@ -1,9 +1,7 @@
-import "dotenv/config";
 import { Redis } from "ioredis";
+import { env } from "../../config/env.js";
 
-const redisUrl = process.env.REDIS_URL || "redis://localhost:6379";
-
-const connection = new Redis(redisUrl, { maxRetriesPerRequest: null });
+const connection = new Redis(env.REDIS_URL, { maxRetriesPerRequest: null });
 
 connection.on("error", (error) => {
     console.error("BullMQ Redis Connection Error: ", error);

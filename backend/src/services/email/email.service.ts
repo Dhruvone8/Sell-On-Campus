@@ -1,4 +1,5 @@
 import { Resend } from "resend";
+import { env } from "../../config/env.js";
 import {
     LOGO_IMAGE_BUFFER,
     renderWelcomeEmail,
@@ -32,9 +33,9 @@ export function getUnreadReminderDedupeKey(conversationId: string, recipientId: 
     return `unread:${conversationId}:${recipientId}`;
 }
 
-const resend = new Resend(process.env.RESEND_API_KEY);
+const resend = new Resend(env.RESEND_API_KEY);
 
-const FROM_ADDRESS = process.env.SMTP_FROM || "SellOnCampus <noreply@selloncampus.site>";
+const FROM_ADDRESS = env.SMTP_FROM;
 const LOGO_ATTACHMENT: EmailAttachment = {
     filename: "logo.png",
     content: LOGO_IMAGE_BUFFER,
@@ -118,8 +119,7 @@ export async function sendNewReportAlertEmail(
         reporterEmail: string;
     }
 ) {
-    const frontendUrl = process.env.FRONTEND_URL || "http://localhost:3000";
-    const queueUrl = `${frontendUrl}/admin/reports`;
+    const queueUrl = `${env.FRONTEND_URL}/admin/reports`;
 
     const { subject, text, html } = renderReportAlertEmail({
         ...reportData,
@@ -131,7 +131,7 @@ export async function sendNewReportAlertEmail(
 
 export async function sendWelcomeEmail(email: string, name: string, idempotencyKey?: string) {
     const firstName = name.trim().split(/\s+/)[0] || "Student";
-    const marketplaceUrl = (process.env.FRONTEND_URL || "https://selloncampus.site").replace(/\/$/, "");
+    const marketplaceUrl = env.FRONTEND_URL;
 
     const { subject, text, html } = renderWelcomeEmail({ firstName, marketplaceUrl });
 
@@ -148,7 +148,7 @@ export async function sendUnreadMessageReminderEmail(params: {
     idempotencyKey?: string;
 }) {
     const recipientFirstName = params.recipientName.trim().split(/\s+/)[0] || "Student";
-    const marketplaceUrl = (process.env.FRONTEND_URL || "https://selloncampus.site").replace(/\/+$/, "");
+    const marketplaceUrl = env.FRONTEND_URL;
 
     const { subject, text, html } = renderUnreadMessageReminderEmail({
         recipientFirstName,

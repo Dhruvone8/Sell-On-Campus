@@ -68,6 +68,10 @@ export async function createConversation(listingId: string, buyerId: string) {
         throw new AppError("This listing is already sold", 400);
     }
 
+    if (listing.status === "REMOVED_BY_ADMIN") {
+        throw new AppError("This listing is no longer available", 400);
+    }
+
     const existingConversation = await prisma.conversation.findUnique({
         where: {
             listingId_buyerId_sellerId: {
