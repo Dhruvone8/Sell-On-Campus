@@ -68,16 +68,14 @@ export async function verifyOtpCode(email: string, otp: string, purpose: "REGIST
     const otpRecord = reserved[0];
 
     if (!otpRecord) {
-        // Clean up any expired or exhausted unverified OTP records for this email/purpose
+        // Only remove expired unverified records here. Do NOT delete rows solely because
+        // attempts reached MAX_OTP_ATTEMPTS, since the final reserved attempt may still be verifying.
         await prisma.verification.deleteMany({
             where: {
                 email,
                 purpose,
                 verifiedAt: null,
-                OR: [
-                    { expiresAt: { lte: new Date() } },
-                    { attempts: { gte: MAX_OTP_ATTEMPTS } },
-                ],
+                expiresAt: { lte: new Date() },
             },
         });
         return false;

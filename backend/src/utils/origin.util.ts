@@ -1,16 +1,26 @@
 import { env, isProduction } from "../config/env.js";
 
+function normalizeOrigin(raw: string): string {
+    const trimmed = raw.trim().replace(/\/+$/, "");
+    try {
+        return new URL(trimmed).origin;
+    } catch {
+        return trimmed;
+    }
+}
+
 export function getAllowedOrigins(): string[] {
     const configuredOrigins: string[] = [];
 
     if (env.FRONTEND_URL) {
-        configuredOrigins.push(env.FRONTEND_URL.trim().replace(/\/$/, ""));
+        configuredOrigins.push(normalizeOrigin(env.FRONTEND_URL));
     }
 
     if (env.ALLOWED_ORIGINS) {
         const parts = env.ALLOWED_ORIGINS.split(",")
-            .map((o) => o.trim().replace(/\/$/, ""))
-            .filter(Boolean);
+            .map((o) => o.trim())
+            .filter(Boolean)
+            .map(normalizeOrigin);
         configuredOrigins.push(...parts);
     }
 

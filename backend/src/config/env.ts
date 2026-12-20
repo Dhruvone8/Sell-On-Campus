@@ -16,14 +16,8 @@ const isValidHttpUrl = (val: string) => {
     }
 };
 
-const isValidPostgresUrl = (val: string) => {
-    try {
-        const parsed = new URL(val);
-        return parsed.protocol === "postgres:" || parsed.protocol === "postgresql:";
-    } catch {
-        return false;
-    }
-};
+const isValidPostgresUrl = (val: string) =>
+    /^postgres(?:ql)?:\/\//i.test(val.trim());
 
 const isValidRedisUrl = (val: string) => {
     try {
@@ -39,20 +33,23 @@ const isValidVapidSubject = (val: string) =>
 
 const envSchema = z
     .object({
-        NODE_ENV: z
-            .preprocess(emptyToUndefined, z.enum(["development", "production", "test"]))
-            .default("development"),
-        PORT: z
-            .preprocess(emptyToUndefined, z.coerce.number().int().min(1).max(65535))
-            .default(5000),
+        NODE_ENV: z.preprocess(
+            emptyToUndefined,
+            z.enum(["development", "production", "test"]).default("development")
+        ),
+        PORT: z.preprocess(
+            emptyToUndefined,
+            z.coerce.number().int().min(1).max(65535).default(5000)
+        ),
 
         DATABASE_URL: z
             .string()
+            .trim()
             .min(1, "DATABASE_URL is required")
             .refine(isValidPostgresUrl, "Must be a valid postgres:// or postgresql:// URL"),
 
         REDIS_URL: optionalString(
-            z.string().refine(isValidRedisUrl, "Must be a valid redis:// or rediss:// URL")
+            z.string().trim().refine(isValidRedisUrl, "Must be a valid redis:// or rediss:// URL")
         ),
 
         JWT_ACCESS_SECRET: z
@@ -66,9 +63,10 @@ const envSchema = z
             .min(32, "Must be at least 32 characters long"),
 
         RESEND_API_KEY: z.string().min(1, "RESEND_API_KEY is required"),
-        SMTP_FROM: z
-            .preprocess(emptyToUndefined, z.string().min(1))
-            .default("SellOnCampus <noreply@selloncampus.site>"),
+        SMTP_FROM: z.preprocess(
+            emptyToUndefined,
+            z.string().min(1).default("SellOnCampus <noreply@selloncampus.site>")
+        ),
 
         CLOUDINARY_CLOUD_NAME: z.string().min(1, "CLOUDINARY_CLOUD_NAME is required"),
         CLOUDINARY_API_KEY: z.string().min(1, "CLOUDINARY_API_KEY is required"),
@@ -104,12 +102,13 @@ const envSchema = z
 
         VAPID_PUBLIC_KEY: optionalString(z.string().min(1)),
         VAPID_PRIVATE_KEY: optionalString(z.string().min(1)),
-        VAPID_SUBJECT: z
-            .preprocess(
-                emptyToUndefined,
-                z.string().refine(isValidVapidSubject, "Must be a mailto: or http(s):// URI")
-            )
-            .default("https://selloncampus.site"),
+        VAPID_SUBJECT: z.preprocess(
+            emptyToUndefined,
+            z
+                .string()
+                .refine(isValidVapidSubject, "Must be a mailto: or http(s):// URI")
+                .default("https://selloncampus.site")
+        ),
     })
     .superRefine((data, ctx) => {
         if (data.JWT_ACCESS_SECRET === data.JWT_REFRESH_SECRET) {
