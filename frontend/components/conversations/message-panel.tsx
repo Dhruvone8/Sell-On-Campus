@@ -9,6 +9,7 @@ import { MessageInput } from "./message-input";
 import { PushNudgeBanner } from "./push-nudge-banner";
 import { MessageSquare, Loader2, AlertCircle, Bookmark, CheckCircle2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { transformCloudinaryImage } from "@/lib/constants";
 import toast from "react-hot-toast";
 
 export type ReplyToData = {
@@ -558,7 +559,7 @@ export function MessagePanel({
             <X className="w-5 h-5" />
           </button>
           <img
-            src={previewImageUrl}
+            src={transformCloudinaryImage(previewImageUrl, { width: 1600 })}
             alt="Full size chat attachment"
             onClick={(e) => e.stopPropagation()}
             className="max-h-[85vh] max-w-full rounded-xl object-contain shadow-2xl"

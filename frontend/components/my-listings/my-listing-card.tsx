@@ -9,6 +9,7 @@ import { StatusChanger } from "./status-changer";
 import { Pencil, Eye, Tag, Calendar, Layers, Trash2, Loader2 } from "lucide-react";
 import { Modal } from "@/components/ui/modal";
 import { ListingStampOverlay } from "@/components/listings/listing-stamp-overlay";
+import { transformCloudinaryImage } from "@/lib/constants";
 
 export interface MyListingCardProps {
   listing: Listing;
@@ -65,7 +66,7 @@ export function MyListingCard({
       <div className="relative w-full md:w-56 h-48 md:h-auto shrink-0 bg-charcoal-100 overflow-hidden">
         {primaryImage && !imageError ? (
           <img
-            src={primaryImage}
+            src={transformCloudinaryImage(primaryImage, { width: 600 })}
             alt={listing.title}
             onError={() => setImageError(true)}
             className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"

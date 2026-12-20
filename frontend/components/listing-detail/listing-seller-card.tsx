@@ -6,6 +6,7 @@ import { ListingSeller } from "@/lib/types";
 import { getInitials, formatDate } from "@/lib/utils";
 import { ShieldCheck, User } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
+import { transformCloudinaryImage } from "@/lib/constants";
 
 export interface ListingSellerCardProps {
   seller?: ListingSeller;
@@ -50,7 +51,7 @@ export function ListingSellerCard({ seller }: ListingSellerCardProps) {
       <div className="flex items-center gap-3.5 min-w-0">
         {image ? (
           <img
-            src={image}
+            src={transformCloudinaryImage(image, { width: 120, height: 120, crop: "fill", gravity: "face" })}
             alt={name}
             className="w-11 h-11 rounded-full object-cover ring-1 ring-charcoal-200 shrink-0"
           />

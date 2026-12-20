@@ -6,6 +6,7 @@ import { ListingImage, ListingStatus } from "@/lib/types";
 import { Tag } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ListingStampOverlay } from "@/components/listings/listing-stamp-overlay";
+import { transformCloudinaryImage } from "@/lib/constants";
 
 export interface ListingGalleryProps {
   images: ListingImage[];
@@ -37,7 +38,7 @@ export function ListingGallery({
       <div className="relative w-full aspect-[4/3] rounded-2xl overflow-hidden bg-charcoal-100 border border-charcoal-200/70 shadow-xs">
         {currentImage && !isCurrentFailed ? (
           <img
-            src={currentImage}
+            src={transformCloudinaryImage(currentImage, { width: 1200 })}
             alt={`${title} - view ${activeIndex + 1}`}
             onError={() => handleImageError(activeIndex)}
             className="w-full h-full object-cover transition-all duration-300"
@@ -81,7 +82,7 @@ export function ListingGallery({
               >
                 {!isFailed ? (
                   <img
-                    src={img.imageUrl}
+                    src={transformCloudinaryImage(img.imageUrl, { width: 240, height: 180, crop: "fill" })}
                     alt={`Thumbnail ${idx + 1}`}
                     onError={() => handleImageError(idx)}
                     className="w-full h-full object-cover"

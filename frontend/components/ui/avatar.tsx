@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { cn, getInitials } from "@/lib/utils";
+import { transformCloudinaryImage } from "@/lib/constants";
 
 export interface AvatarProps extends React.HTMLAttributes<HTMLDivElement> {
   src?: string | null;
@@ -40,7 +41,7 @@ export function Avatar({
       {hasImage ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
-          src={src ?? undefined}
+          src={src ? transformCloudinaryImage(src, { width: 160, height: 160, crop: "fill", gravity: "face" }) : undefined}
           alt={name || "User Avatar"}
           onError={() => setFailedSrc(src ?? null)}
           className="h-full w-full object-cover"
