@@ -131,13 +131,8 @@ export function VisitorPill() {
             return;
           }
           if (postResult === "stop") {
-            // Non-5xx HTTP error on POST: try read-only GET once
-            const getResult = await fetchCount(`${API_URL}/api/stats/visitors`);
-            if (typeof getResult === "number" && !controller.signal.aborted) {
-              setVisitorCount(getResult);
-              writeCachedVisitorCount(getResult);
-            }
-            return;
+            // Non-5xx HTTP error on POST: break to read-only GET fallback
+            break;
           }
         } else {
           const getResult = await fetchCount(`${API_URL}/api/stats/visitors`);
@@ -154,6 +149,15 @@ export function VisitorPill() {
         if (attempt < maxAttempts - 1) {
           const ok = await sleep(2000 * 2 ** attempt, controller.signal);
           if (!ok) return;
+        }
+      }
+
+      // If POST failed (non-5xx or all retries exhausted), fall back to read-only GET (can serve Redis-cached count)
+      if (shouldRecordVisit && !controller.signal.aborted) {
+        const getResult = await fetchCount(`${API_URL}/api/stats/visitors`);
+        if (typeof getResult === "number" && !controller.signal.aborted) {
+          setVisitorCount(getResult);
+          writeCachedVisitorCount(getResult);
         }
       }
     }
