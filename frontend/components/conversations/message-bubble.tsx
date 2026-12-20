@@ -3,6 +3,7 @@
 
 import * as React from "react";
 import { cn } from "@/lib/utils";
+import { transformCloudinaryImage } from "@/lib/constants";
 import { Check, CheckCheck, Pencil, Reply, Camera } from "lucide-react";
 import type { ReplyToData } from "./message-panel";
 
@@ -182,7 +183,7 @@ export function MessageBubble({
                 </span>
                 {replyTo.imageUrl && (
                   <img
-                    src={replyTo.imageUrl}
+                    src={transformCloudinaryImage(replyTo.imageUrl, { width: 96, height: 96, crop: "fill" })}
                     alt=""
                     className="w-10 h-10 object-cover shrink-0 self-center mr-1 rounded"
                   />
@@ -201,7 +202,7 @@ export function MessageBubble({
                 )}
               >
                 <img
-                  src={imageUrl}
+                  src={transformCloudinaryImage(imageUrl, { width: 640 })}
                   alt={content || "Chat photo"}
                   loading="lazy"
                   className="w-full max-w-[240px] sm:max-w-[280px] max-h-64 object-cover rounded-lg bg-charcoal-100"

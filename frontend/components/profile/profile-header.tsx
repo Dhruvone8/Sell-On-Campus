@@ -4,6 +4,7 @@
 import * as React from "react";
 import { UserProfile } from "@/lib/types";
 import { getInitials, formatRelativeTime } from "@/lib/utils";
+import { transformCloudinaryImage } from "@/lib/constants";
 import {
   ShieldCheck,
   GraduationCap,
@@ -47,7 +48,7 @@ export function ProfileHeader({
           <div className="relative shrink-0">
             {user.profileImageUrl ? (
               <img
-                src={user.profileImageUrl}
+                src={transformCloudinaryImage(user.profileImageUrl, { width: 240, height: 240, crop: "fill", gravity: "face" })}
                 alt={user.name}
                 className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl object-cover ring-2 ring-brand-500/20 shadow-md"
               />

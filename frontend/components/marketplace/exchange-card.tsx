@@ -8,6 +8,7 @@ import { useAuth } from "@/lib/auth-context";
 import type { Listing } from "@/lib/types";
 import { formatPrice, formatRelativeTime } from "@/lib/utils";
 import { ListingStampOverlay } from "@/components/listings/listing-stamp-overlay";
+import { transformCloudinaryImage } from "@/lib/constants";
 import { CONDITION_OPTIONS } from "./filters";
 
 type Layout = "grid" | "list";
@@ -46,7 +47,7 @@ export function ExchangeCard({ listing, layout }: { listing: Listing; layout: La
     <Link href={`/listings/${listing.id}`} className={`group min-w-0 rounded-xl ${frame(layout)}`}>
       <div className={media(layout)}>
         {image && failed !== image ? (
-          <img src={image} alt="" loading="lazy" onError={() => setFailed(image)}
+          <img src={transformCloudinaryImage(image, { width: 600 })} alt="" loading="lazy" onError={() => setFailed(image)}
             className="absolute inset-0 size-full object-contain motion-safe:transition-transform motion-safe:duration-300 motion-safe:group-hover:scale-[1.025]" />
         ) : <div className="grid h-full place-items-center text-charcoal-500"><ImageOff aria-label="Photo unavailable" /></div>}
         {listing.status && listing.status !== "ACTIVE" && <ListingStampOverlay status={listing.status} size="sm" animate={false} />}

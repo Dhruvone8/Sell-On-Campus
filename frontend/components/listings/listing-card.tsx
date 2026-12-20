@@ -8,6 +8,7 @@ import { formatPrice, formatRelativeTime, getInitials, cn } from "@/lib/utils";
 import { Tag, UserCheck } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { ListingStampOverlay } from "./listing-stamp-overlay";
+import { transformCloudinaryImage } from "@/lib/constants";
 
 export interface ListingCardProps {
   listing: Listing;
@@ -62,7 +63,7 @@ export function ListingCard({
       >
         {primaryImage && !imageError ? (
           <img
-            src={primaryImage}
+            src={transformCloudinaryImage(primaryImage, { width: 600 })}
             alt={listing.title}
             onError={() => setImageError(true)}
             className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300 ease-out"
@@ -148,7 +149,7 @@ export function ListingCard({
           <div className="flex items-center gap-2 min-w-0">
             {sellerImage ? (
               <img
-                src={sellerImage}
+                src={transformCloudinaryImage(sellerImage, { width: 64, height: 64, crop: "fill", gravity: "face" })}
                 alt={sellerName}
                 className="w-6 h-6 rounded-full object-cover shrink-0 ring-1 ring-charcoal-200"
               />

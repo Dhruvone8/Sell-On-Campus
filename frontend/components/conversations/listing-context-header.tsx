@@ -4,6 +4,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { formatPrice, getInitials, cn } from "@/lib/utils";
+import { transformCloudinaryImage } from "@/lib/constants";
 import { ArrowLeft, ExternalLink, CheckCircle } from "lucide-react";
 import { StatusChanger } from "@/components/my-listings/status-changer";
 import type { ListingStatus } from "@/lib/types";
@@ -86,7 +87,7 @@ export function ListingContextHeader({
           <div className="relative shrink-0">
             {otherUser.profileImageUrl ? (
               <img
-                src={otherUser.profileImageUrl}
+                src={transformCloudinaryImage(otherUser.profileImageUrl, { width: 120, height: 120, crop: "fill", gravity: "face" })}
                 alt={otherUser.name}
                 className="w-10 h-10 rounded-xl object-cover ring-1 ring-charcoal-200"
               />

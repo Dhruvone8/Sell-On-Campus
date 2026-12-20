@@ -39,6 +39,41 @@ const rawLogoUrl = process.env.NEXT_PUBLIC_LOGO_URL || DEFAULT_BRAND_LOGO_URL;
 
 export const APP_LOGO_URL = optimizeCloudinaryUrl(rawLogoUrl);
 
+export interface CloudinaryImageOptions {
+  width?: number;
+  height?: number;
+  crop?: "limit" | "fill" | "fit";
+  gravity?: "face" | "auto" | "center";
+  quality?: "auto" | "auto:eco" | "auto:good" | "auto:best";
+}
+
+/**
+ * Injects Cloudinary delivery optimizations (f_auto, q_auto, optional sizing)
+ * into a Cloudinary /upload/ URL. Non-Cloudinary, blob, and data URLs are returned unchanged.
+ */
+export function transformCloudinaryImage(
+  url: string | null | undefined,
+  options: CloudinaryImageOptions = {}
+): string {
+  if (!url) return "";
+  const parsed = extractCloudinaryAsset(url);
+  if (!parsed) return url;
+
+  const { prefix, path } = parsed;
+  const transforms: string[] = [];
+
+  if (options.crop) transforms.push(`c_${options.crop}`);
+  else if (options.width || options.height) transforms.push("c_limit");
+
+  if (options.width) transforms.push(`w_${options.width}`);
+  if (options.height) transforms.push(`h_${options.height}`);
+  if (options.gravity) transforms.push(`g_${options.gravity}`);
+
+  transforms.push("f_auto", `q_${options.quality ?? "auto"}`);
+
+  return `${prefix}${transforms.join(",")}/${path}`;
+}
+
 export function getFaviconUrl(url: string, size?: number, opaque = false): string {
   if (!size) return url;
   const parsed = extractCloudinaryAsset(url);

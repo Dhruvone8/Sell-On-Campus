@@ -3,6 +3,7 @@
 
 import * as React from "react";
 import { formatPrice, formatRelativeTime, getInitials, cn } from "@/lib/utils";
+import { transformCloudinaryImage } from "@/lib/constants";
 import { Tag } from "lucide-react";
 
 export type ConversationItemData = {
@@ -71,7 +72,7 @@ export function ConversationItem({
       <div className="relative shrink-0 mt-0.5">
         {otherUser.profileImageUrl ? (
           <img
-            src={otherUser.profileImageUrl}
+            src={transformCloudinaryImage(otherUser.profileImageUrl, { width: 120, height: 120, crop: "fill", gravity: "face" })}
             alt={otherUser.name}
             className="w-10 h-10 rounded-lg object-cover ring-1 ring-charcoal-200"
           />
