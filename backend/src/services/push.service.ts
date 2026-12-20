@@ -1,11 +1,12 @@
 import * as webpush from "web-push";
+import { env } from "../config/env.js";
 import { prisma } from "../lib/prisma.js";
 import { isValidPushEndpoint } from "../validators/notification.validator.js";
 
 // 1. Initialize web-push with VAPID Keys
-const vapidPublicKey = process.env.VAPID_PUBLIC_KEY;
-const vapidPrivateKey = process.env.VAPID_PRIVATE_KEY;
-const vapidSubject = process.env.VAPID_SUBJECT || "https://selloncampus.site";
+const vapidPublicKey = env.VAPID_PUBLIC_KEY;
+const vapidPrivateKey = env.VAPID_PRIVATE_KEY;
+const vapidSubject = env.VAPID_SUBJECT;
 
 if (vapidPublicKey && vapidPrivateKey) {
     webpush.setVapidDetails(vapidSubject, vapidPublicKey, vapidPrivateKey);

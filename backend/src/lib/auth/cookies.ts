@@ -1,5 +1,5 @@
 import type { Response } from "express";
-const isProduction = process.env.NODE_ENV === "production";
+import { isProduction } from "../../config/env.js";
 
 export const baseCookieOptions = {
     httpOnly: true,

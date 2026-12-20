@@ -191,7 +191,7 @@ export async function createListing(data: CreateListingData) {
     }
 }
 
-export async function getListingById(listingId: string) {
+export async function getListingById(listingId: string, requesterId?: string) {
     const listing = await prisma.listing.findUnique({
         where: {
             id: listingId
@@ -218,6 +218,20 @@ export async function getListingById(listingId: string) {
 
     if (!listing) {
         throw new AppError("Listing not Found", 404);
+    }
+
+    if (listing.status === "REMOVED_BY_ADMIN") {
+        let canView = Boolean(requesterId && requesterId === listing.sellerId);
+        if (!canView && requesterId) {
+            const viewer = await prisma.user.findUnique({
+                where: { id: requesterId },
+                select: { role: true, status: true },
+            });
+            canView = viewer?.role === "ADMIN" && viewer.status === "ACTIVE";
+        }
+        if (!canView) {
+            throw new AppError("Listing not Found", 404);
+        }
     }
 
     const result = {
@@ -237,13 +251,12 @@ export async function updateListing(
     data: UpdateListingData,
     files?: Express.Multer.File[]
 ) {
+    const newFiles = files ?? [];
+    const requestedDeleteIds = data.deletedImageIds ?? [];
+
     const listing = await prisma.listing.findUnique({
-        where: {
-            id: listingId
-        },
-        include: {
-            images: true
-        }
+        where: { id: listingId },
+        include: { images: true }
     });
 
     if (!listing) {
@@ -254,11 +267,17 @@ export async function updateListing(
         throw new AppError("You are not authorized to update this listing", 403);
     }
 
+    if (listing.status === "REMOVED_BY_ADMIN") {
+        throw new AppError("This listing was removed by an admin and cannot be edited", 403);
+    }
+
+    if (listing.status === "SOLD") {
+        throw new AppError("Sold listings cannot be edited", 400);
+    }
+
     if (data.categoryId !== undefined) {
         const category = await prisma.category.findUnique({
-            where: {
-                id: data.categoryId
-            }
+            where: { id: data.categoryId }
         });
 
         if (!category) {
@@ -266,94 +285,54 @@ export async function updateListing(
         }
     }
 
-    // 1. Delete requested images
-    if (data.deletedImageIds && data.deletedImageIds.length > 0) {
-        const imagesToDelete = listing.images.filter((img) =>
-            data.deletedImageIds!.includes(img.id)
-        );
+    // Validate final image count and imageOrder ownership BEFORE any Cloudinary side effects
+    const requestedDeleteSet = new Set(requestedDeleteIds);
+    const remainingImages = listing.images.filter((img) => !requestedDeleteSet.has(img.id));
+    const remainingImageIds = new Set(remainingImages.map((img) => img.id));
 
-        for (const image of imagesToDelete) {
-            try {
-                await deleteImage(image.publicId);
-            } catch (err) {
-                console.error("Failed to delete Cloudinary image:", image.publicId, err);
-            }
-        }
+    if (remainingImages.length + newFiles.length > 5) {
+        throw new AppError("A listing can have at most 5 photos", 400);
+    }
 
-        if (imagesToDelete.length > 0) {
-            await prisma.listingImage.deleteMany({
-                where: {
-                    id: { in: imagesToDelete.map((img) => img.id) },
-                    listingId: listingId
+    if (data.imageOrder && data.imageOrder.length > 0) {
+        for (const item of data.imageOrder) {
+            if (item.type === "existing") {
+                if (!item.id || !remainingImageIds.has(item.id)) {
+                    throw new AppError("Invalid image ID in imageOrder", 400);
                 }
-            });
+            } else {
+                if (
+                    item.index === undefined ||
+                    !Number.isInteger(item.index) ||
+                    item.index < 0 ||
+                    item.index >= newFiles.length
+                ) {
+                    throw new AppError("Invalid new image index in imageOrder", 400);
+                }
+            }
         }
     }
 
-    // 2. Upload new images if any
-    const uploadedNewRecords: { id: string; fileIndex: number }[] = [];
-    if (files && files.length > 0) {
-        const remainingImagesCount = listing.images.filter(
-            (img) => !data.deletedImageIds?.includes(img.id)
-        ).length;
-
-        if (remainingImagesCount + files.length > 5) {
-            throw new AppError("A listing can have at most 5 photos", 400);
-        }
-
-        const uploadedImages: { secure_url: string; public_id: string; fileIndex: number }[] = [];
+    // Phase 1: Upload new images to Cloudinary before mutating DB or deleting existing images
+    const uploadedImages: { secure_url: string; public_id: string; fileIndex: number }[] = [];
+    if (newFiles.length > 0) {
         try {
-            for (const [i, file] of files.entries()) {
+            for (const [i, file] of newFiles.entries()) {
                 const result = await uploadImage(
                     file.buffer,
                     `sell-on-campus/listings/${listing.id}`
                 );
                 uploadedImages.push({ ...result, fileIndex: i });
             }
-
-            for (const img of uploadedImages) {
-                const record = await prisma.listingImage.create({
-                    data: {
-                        imageUrl: img.secure_url,
-                        publicId: img.public_id,
-                        listingId: listing.id
-                    }
-                });
-                uploadedNewRecords.push({ id: record.id, fileIndex: img.fileIndex });
-            }
         } catch (uploadError) {
             for (const img of uploadedImages) {
                 try {
                     await deleteImage(img.public_id);
                 } catch (cleanupErr) {
-                    console.error("Failed to cleanup Cloudinary image on error:", img.public_id, cleanupErr);
+                    console.error("Failed to cleanup Cloudinary image on upload error:", img.public_id, cleanupErr);
                 }
             }
             throw uploadError;
-        }
-    }
-
-    // 3. Apply custom image ordering if specified
-    if (data.imageOrder && data.imageOrder.length > 0) {
-        const baseTime = Date.now();
-        for (const [i, item] of data.imageOrder.entries()) {
-            let targetImageId: string | undefined;
-
-            if (item.type === "existing" && item.id) {
-                targetImageId = item.id;
-            } else if (item.type === "new" && item.index !== undefined) {
-                const found = uploadedNewRecords.find((rec) => rec.fileIndex === item.index);
-                if (found) targetImageId = found.id;
-            }
-
-            if (targetImageId) {
-                await prisma.listingImage.update({
-                    where: { id: targetImageId },
-                    data: {
-                        createdAt: new Date(baseTime + i * 1000)
-                    }
-                });
-            }
         }
     }
 
@@ -368,30 +347,149 @@ export async function updateListing(
         ...("model" in data && { model: data.model })
     };
 
-    const updatedListing = await prisma.listing.update({
-        where: {
-            id: listingId
-        },
-        data: updateData,
-        include: {
-            category: true,
-            images: {
-                orderBy: {
-                    createdAt: "asc"
-                }
-            },
-            seller: {
-                select: {
-                    id: true,
-                    name: true,
-                    department: true,
-                    year: true,
-                    profileImageUrl: true,
-                    createdAt: true
+    // Phase 2: Commit deletes, inserts, ordering, and listing fields atomically under a row lock
+    let updatedListing;
+    let deletedPublicIds: string[] = [];
+
+    try {
+        const txResult = await prisma.$transaction(async (tx) => {
+            const rows = await tx.$queryRaw<{ id: string; status: string; sellerId: string }[]>`
+                SELECT id, status::text AS status, "sellerId" FROM "Listing" WHERE id = ${listingId} FOR UPDATE
+            `;
+            const locked = rows[0];
+
+            if (!locked) {
+                throw new AppError("Listing not Found", 404);
+            }
+
+            if (locked.sellerId !== userId) {
+                throw new AppError("You are not authorized to update this listing", 403);
+            }
+
+            if (locked.status === "REMOVED_BY_ADMIN") {
+                throw new AppError("This listing was removed by an admin and cannot be edited", 403);
+            }
+
+            if (locked.status === "SOLD") {
+                throw new AppError("Sold listings cannot be edited", 400);
+            }
+
+            const currentImages = await tx.listingImage.findMany({
+                where: { listingId },
+                select: { id: true, publicId: true }
+            });
+
+            const imagesToDelete = currentImages.filter((img) => requestedDeleteSet.has(img.id));
+            const lockedRemainingIds = new Set(
+                currentImages.filter((img) => !requestedDeleteSet.has(img.id)).map((img) => img.id)
+            );
+
+            if (lockedRemainingIds.size + uploadedImages.length > 5) {
+                throw new AppError("A listing can have at most 5 photos", 400);
+            }
+
+            if (data.imageOrder && data.imageOrder.length > 0) {
+                for (const item of data.imageOrder) {
+                    if (item.type === "existing" && (!item.id || !lockedRemainingIds.has(item.id))) {
+                        throw new AppError("Invalid image ID in imageOrder", 400);
+                    }
                 }
             }
+
+            if (imagesToDelete.length > 0) {
+                await tx.listingImage.deleteMany({
+                    where: {
+                        id: { in: imagesToDelete.map((img) => img.id) },
+                        listingId
+                    }
+                });
+            }
+
+            const uploadedNewRecords: { id: string; fileIndex: number }[] = [];
+            for (const img of uploadedImages) {
+                const record = await tx.listingImage.create({
+                    data: {
+                        imageUrl: img.secure_url,
+                        publicId: img.public_id,
+                        listingId
+                    }
+                });
+                uploadedNewRecords.push({ id: record.id, fileIndex: img.fileIndex });
+            }
+
+            if (data.imageOrder && data.imageOrder.length > 0) {
+                const baseTime = Date.now();
+                for (const [i, item] of data.imageOrder.entries()) {
+                    let targetImageId: string | undefined;
+
+                    if (item.type === "existing" && item.id) {
+                        targetImageId = item.id;
+                    } else if (item.type === "new" && item.index !== undefined) {
+                        targetImageId = uploadedNewRecords.find((rec) => rec.fileIndex === item.index)?.id;
+                    }
+
+                    if (!targetImageId) {
+                        throw new AppError("Invalid image reference in imageOrder", 400);
+                    }
+
+                    await tx.listingImage.updateMany({
+                        where: { id: targetImageId, listingId },
+                        data: {
+                            createdAt: new Date(baseTime + i * 1000)
+                        }
+                    });
+                }
+            }
+
+            const saved = await tx.listing.update({
+                where: { id: listingId },
+                data: updateData,
+                include: {
+                    category: true,
+                    images: {
+                        orderBy: { createdAt: "asc" }
+                    },
+                    seller: {
+                        select: {
+                            id: true,
+                            name: true,
+                            department: true,
+                            year: true,
+                            profileImageUrl: true,
+                            createdAt: true
+                        }
+                    }
+                }
+            });
+
+            return {
+                saved,
+                publicIdsToDelete: imagesToDelete.map((img) => img.publicId)
+            };
+        });
+
+        updatedListing = txResult.saved;
+        deletedPublicIds = txResult.publicIdsToDelete;
+    } catch (txError) {
+        // DB rolled back; existing images are untouched — clean up only newly uploaded assets
+        for (const img of uploadedImages) {
+            try {
+                await deleteImage(img.public_id);
+            } catch (cleanupErr) {
+                console.error("Failed to cleanup Cloudinary image after transaction error:", img.public_id, cleanupErr);
+            }
         }
-    });
+        throw txError;
+    }
+
+    // Phase 3: Best-effort Cloudinary deletion of removed images AFTER DB commit
+    for (const publicId of deletedPublicIds) {
+        try {
+            await deleteImage(publicId);
+        } catch (err) {
+            console.error("Failed to delete Cloudinary image after commit:", publicId, err);
+        }
+    }
 
     await deleteCache(`listing:${listingId}`);
     await deleteCache("listings:feed:p1:l10:newest");

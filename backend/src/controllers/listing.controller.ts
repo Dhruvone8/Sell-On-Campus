@@ -5,6 +5,7 @@ import {
     getCategories as getCategoriesService, deleteListing as deleteListingService
 } from '../services/listing.service.js';
 import { AppError } from '../lib/error.js';
+import { verifyAccessToken } from '../lib/auth/tokens.js';
 
 export async function createListing(req: Request, res: Response) {
     try {
@@ -56,7 +57,20 @@ export async function getListingById(req: Request, res: Response) {
             return res.status(400).json({ message: "Invalid listing ID" });
         }
 
-        const listing = await getListingByIdService(id);
+        let requesterId: string | undefined;
+        const accessToken = req.cookies?.accessToken;
+        if (typeof accessToken === "string" && accessToken) {
+            try {
+                const { payload } = await verifyAccessToken(accessToken);
+                if (payload.type === "access" && typeof payload.sub === "string") {
+                    requesterId = payload.sub;
+                }
+            } catch {
+                // Treat invalid/expired token as unauthenticated public viewer
+            }
+        }
+
+        const listing = await getListingByIdService(id, requesterId);
 
         res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
         return res.status(200).json({ listing });
@@ -221,4 +235,4 @@ export async function deleteListing(req: Request, res: Response) {
 
         return res.status(500).json({ message: "Internal server error" });
     }
-}
+}

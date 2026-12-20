@@ -134,7 +134,11 @@ export function useListingsFeed(
   });
 }
 
-export function useListingDetail(id: string, initialListing?: Listing | null) {
+export function useListingDetail(
+  id: string,
+  initialListing?: Listing | null,
+  enabled = true
+) {
   const hasMatchingInitial = Boolean(initialListing && initialListing.id === id);
 
   return useQuery({
@@ -146,7 +150,7 @@ export function useListingDetail(id: string, initialListing?: Listing | null) {
       );
       return data.listing;
     },
-    enabled: Boolean(id),
+    enabled: Boolean(id) && enabled,
     initialData: hasMatchingInitial ? (initialListing as Listing) : undefined,
     initialDataUpdatedAt: hasMatchingInitial ? 0 : undefined,
   });

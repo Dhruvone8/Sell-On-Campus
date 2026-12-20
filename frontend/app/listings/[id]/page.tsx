@@ -1,6 +1,5 @@
 import * as React from "react";
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
 import { ListingDetailContent } from "./listing-detail-content";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Listing } from "@/lib/types";
@@ -55,7 +54,14 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const listing = await getListing(id);
 
   if (!listing) {
-    notFound();
+    // Avoid 404 here so the client can perform a credentialed no-store fetch for REMOVED_BY_ADMIN listings
+    return {
+      title: "Listing Unavailable",
+      robots: {
+        index: false,
+        follow: false,
+      },
+    };
   }
 
   const baseTitle =
@@ -153,7 +159,12 @@ export default async function ListingDetailPage({ params }: PageProps) {
   const listing = await getListing(id);
 
   if (!listing) {
-    notFound();
+    // Fall back to a credentialed no-store client fetch so owners/active admins can still view REMOVED_BY_ADMIN listings
+    return (
+      <React.Suspense fallback={<DetailLoadingFallback />}>
+        <ListingDetailContent id={id} initialListing={null} />
+      </React.Suspense>
+    );
   }
 
   const pageUrl = `${siteUrl}/listings/${id}`;

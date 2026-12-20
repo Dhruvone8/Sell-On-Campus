@@ -23,16 +23,20 @@ export interface ListingDetailContentProps {
 }
 
 export function ListingDetailContent({ id, initialListing }: ListingDetailContentProps) {
-  const { user } = useAuth();
+  const { user, isLoading: isAuthLoading } = useAuth();
   const [hasOwnerChangedStatus, setHasOwnerChangedStatus] = React.useState(false);
+
+  // When server returned null (e.g. REMOVED_BY_ADMIN), wait for auth bootstrap/refresh
+  // so owners and admins don't hit a false 404 from an expired access token.
+  const shouldFetchDetail = Boolean(initialListing) || !isAuthLoading;
 
   const {
     data: listing,
     isPending,
     error: queryError,
-  } = useListingDetail(id, initialListing);
+  } = useListingDetail(id, initialListing, shouldFetchDetail);
 
-  const isLoading = isPending && !listing;
+  const isLoading = !listing && (isPending || !shouldFetchDetail);
   const error = !listing && queryError ? queryError.message : null;
 
   const isOwner = Boolean(

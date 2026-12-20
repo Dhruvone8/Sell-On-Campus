@@ -67,7 +67,7 @@ Designed specifically for university ecosystems, it connects students within ver
 
 ### 🛡️ Verified Student Authentication
 - **College-Only Registration**: Signups require a verified university email address (`@vit.edu.in`).
-- **OTP Verification**: Email verification via 4-digit numeric OTP (5-minute expiry with automatic cleanup if delivery fails) sent via Resend transactional email API with domain verification (`selloncampus.site`).
+- **OTP Verification**: Email verification via 6-digit numeric OTP (5-minute expiry with automatic cleanup if delivery fails) sent via Resend transactional email API with domain verification (`selloncampus.site`).
 - **Secure Sessions**: Dual-token authentication with short-lived JWT Access Tokens and persistent Refresh Tokens stored in secure `HttpOnly`, `SameSite=Lax` cookies.
 
 ### 🛍️ Marketplace, Caching & Smart Discovery

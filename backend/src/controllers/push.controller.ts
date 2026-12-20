@@ -1,10 +1,11 @@
 import type { Request, Response } from "express";
+import { env } from "../config/env.js";
 import { AppError } from "../lib/error.js";
 import { saveSubscription, removeSubscription } from "../services/push.service.js";
 
 // 1. Return the VAPID Public key to the frontend
 export async function getVapidPublicKey(_req: Request, res: Response) {
-    const publicKey = process.env.VAPID_PUBLIC_KEY
+    const publicKey = env.VAPID_PUBLIC_KEY;
 
     if (!publicKey) {
         throw new AppError("Push notifications are not configured on the server", 500);
