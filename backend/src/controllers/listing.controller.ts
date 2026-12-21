@@ -58,19 +58,25 @@ export async function getListingById(req: Request, res: Response) {
         }
 
         let requesterId: string | undefined;
+        let requesterTokenVersion: number | undefined;
         const accessToken = req.cookies?.accessToken;
         if (typeof accessToken === "string" && accessToken) {
             try {
                 const { payload } = await verifyAccessToken(accessToken);
-                if (payload.type === "access" && typeof payload.sub === "string") {
+                if (
+                    payload.type === "access" &&
+                    typeof payload.sub === "string" &&
+                    typeof payload.tv === "number"
+                ) {
                     requesterId = payload.sub;
+                    requesterTokenVersion = payload.tv;
                 }
             } catch {
                 // Treat invalid/expired token as unauthenticated public viewer
             }
         }
 
-        const listing = await getListingByIdService(id, requesterId);
+        const listing = await getListingByIdService(id, requesterId, requesterTokenVersion);
 
         res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
         return res.status(200).json({ listing });

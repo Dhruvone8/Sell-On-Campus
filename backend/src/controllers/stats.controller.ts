@@ -14,10 +14,6 @@ export async function getVisitors(_req: Request, res: Response) {
 export async function recordVisit(req: Request, res: Response) {
     try {
         const { visitorId } = req.body;
-        if (!visitorId || typeof visitorId !== "string" || !visitorId.trim()) {
-            return res.status(400).json({ message: "A valid visitorId is required" });
-        }
-
         const totalVisitors = await recordVisitor(visitorId);
         return res.status(200).json({ totalVisitors });
     } catch (error) {

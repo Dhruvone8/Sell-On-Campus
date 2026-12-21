@@ -79,21 +79,21 @@ export function initializeWebSocketServer(server: Server) {
 
             const { payload } = await verifyAccessToken(accessToken);
 
-            if (payload.type !== "access" || typeof payload.sub !== "string") {
+            if (payload.type !== "access" || typeof payload.sub !== "string" || typeof payload.tv !== "number") {
                 socket.close(1008, "Invalid Access Token");
                 return;
             }
 
             const userId = payload.sub;
 
-            // Verify user status in database (block banned or suspended accounts)
+            // Verify user status and tokenVersion in database (block banned/suspended/revoked accounts)
             const user = await prisma.user.findUnique({
                 where: { id: userId },
-                select: { status: true }
+                select: { status: true, tokenVersion: true }
             });
 
-            if (!user || user.status !== "ACTIVE") {
-                socket.close(1008, "Account suspended or deactivated");
+            if (!user || user.status !== "ACTIVE" || user.tokenVersion !== payload.tv) {
+                socket.close(1008, "Account suspended or session revoked");
                 return;
             }
 

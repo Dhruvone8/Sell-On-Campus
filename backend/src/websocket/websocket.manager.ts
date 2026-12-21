@@ -46,3 +46,30 @@ export function sendToUser(userId: string, data: unknown) {
         }
     }
 }
+
+export function disconnectUserSockets(
+    userId: string,
+    code = 1008,
+    reason = "Session revoked"
+) {
+    const sockets = userSockets.get(userId);
+    if (!sockets) {
+        return;
+    }
+
+    userSockets.delete(userId);
+
+    for (const socket of sockets) {
+        try {
+            if (socket.readyState === socket.OPEN || socket.readyState === socket.CONNECTING) {
+                socket.close(code, reason);
+            }
+        } catch {
+            try {
+                socket.terminate();
+            } catch {
+                // ignore termination errors
+            }
+        }
+    }
+}

@@ -12,12 +12,21 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
 
         const { payload } = await verifyAccessToken(accessToken);
 
-        if (payload.type !== "access") {
+        if (payload.type !== "access" || typeof payload.sub !== "string" || typeof payload.tv !== "number") {
             return res.status(401).json({ message: "Invalid access token" });
         }
 
-        if (typeof payload.sub !== "string") {
+        const user = await prisma.user.findUnique({
+            where: { id: payload.sub },
+            select: { status: true, tokenVersion: true },
+        });
+
+        if (!user || user.tokenVersion !== payload.tv) {
             return res.status(401).json({ message: "Invalid access token" });
+        }
+
+        if (user.status !== "ACTIVE") {
+            return res.status(403).json({ message: "Account is inactive or suspended" });
         }
 
         req.userId = payload.sub;
