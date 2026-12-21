@@ -14,7 +14,7 @@ import {
     verifyPasswordResetToken,
     verifyRefreshToken,
 } from "../lib/auth/tokens.js";
-import { setAuthCookies, setAccessTokenCookie, clearAuthCookies } from "../lib/auth/cookies.js";
+import { setAuthCookies, clearAuthCookies } from "../lib/auth/cookies.js";
 import { normalizeEmail, isCollegeEmail } from "../lib/validation/email.js";
 import { isValidPushEndpoint } from "../validators/notification.validator.js";
 import { OTP_LENGTH, OTP_REGEX } from "../lib/auth/otp.js";
@@ -295,33 +295,86 @@ export async function refreshAccessToken(req: Request, res: Response) {
                 return { kind: "forbidden" as const };
             }
 
-            const stored = await tx.refreshToken.findUnique({
-                where: { tokenHash: incomingHash },
-                select: {
-                    id: true,
-                    userId: true,
-                    familyId: true,
-                    expiresAt: true,
-                    revokedAt: true,
-                    replacedByHash: true,
-                },
-            });
+            // Lock the presented token row so concurrent refreshes serialize cleanly
+            const lockedRows = await tx.$queryRaw<
+                {
+                    id: string;
+                    userId: string;
+                    familyId: string;
+                    expiresAt: Date;
+                    revokedAt: Date | null;
+                    replacedByHash: string | null;
+                }[]
+            >`
+                SELECT "id", "userId", "familyId", "expiresAt", "revokedAt", "replacedByHash"
+                FROM "RefreshToken"
+                WHERE "tokenHash" = ${incomingHash}
+                FOR UPDATE
+            `;
+            const stored = lockedRows[0];
 
             if (!stored || stored.userId !== user.id || stored.expiresAt <= now) {
                 return { kind: "unauthorized" as const };
             }
 
             if (stored.revokedAt !== null) {
-                // Multi-tab grace window: avoid falsely revoking a family when two tabs race on refresh
+                // Multi-tab / lost-response grace window:
+                // Valid only within REFRESH_ROTATION_GRACE_MS of the ORIGINAL rotation
+                // AND only if the current replacement token in the chain is still active.
                 const withinGrace =
                     Boolean(stored.replacedByHash) &&
                     now.getTime() - stored.revokedAt.getTime() <= REFRESH_ROTATION_GRACE_MS;
 
-                if (withinGrace) {
-                    return { kind: "grace" as const };
+                if (withinGrace && stored.replacedByHash) {
+                    const replacement = await tx.refreshToken.findUnique({
+                        where: { tokenHash: stored.replacedByHash },
+                        select: { id: true, userId: true, familyId: true, expiresAt: true, revokedAt: true },
+                    });
+
+                    if (
+                        replacement &&
+                        replacement.userId === user.id &&
+                        replacement.familyId === stored.familyId &&
+                        replacement.revokedAt === null &&
+                        replacement.expiresAt > now
+                    ) {
+                        const rotatedReplacement = await tx.refreshToken.updateMany({
+                            where: { id: replacement.id, revokedAt: null },
+                            data: {
+                                revokedAt: now,
+                                replacedByHash: newRefreshHash,
+                            },
+                        });
+
+                        if (rotatedReplacement.count === 1) {
+                            await tx.refreshToken.create({
+                                data: {
+                                    userId: user.id,
+                                    tokenHash: newRefreshHash,
+                                    familyId: stored.familyId,
+                                    expiresAt: new Date(now.getTime() + REFRESH_TOKEN_TTL_MS),
+                                },
+                            });
+
+                            // Advance grace pointer WITHOUT resetting stored.revokedAt so the 10s window cannot be extended
+                            await tx.refreshToken.update({
+                                where: { id: stored.id },
+                                data: { replacedByHash: newRefreshHash },
+                            });
+
+                            return { kind: "rotated" as const };
+                        }
+                    }
+
+                    // Replacement was already revoked/expired — fail closed and revoke family
+                    await tx.refreshToken.updateMany({
+                        where: { familyId: stored.familyId, revokedAt: null },
+                        data: { revokedAt: now },
+                    });
+                    return { kind: "unauthorized" as const };
                 }
 
-                // Reuse of a previously rotated/revoked token — revoke the entire session family
+                // Reuse of a previously rotated/revoked token outside grace — revoke the entire session family
                 await tx.refreshToken.updateMany({
                     where: { familyId: stored.familyId, revokedAt: null },
                     data: { revokedAt: now },
@@ -329,18 +382,13 @@ export async function refreshAccessToken(req: Request, res: Response) {
                 return { kind: "unauthorized" as const };
             }
 
-            const revoked = await tx.refreshToken.updateMany({
-                where: { id: stored.id, revokedAt: null },
+            await tx.refreshToken.update({
+                where: { id: stored.id },
                 data: {
                     revokedAt: now,
                     replacedByHash: newRefreshHash,
                 },
             });
-
-            if (revoked.count === 0) {
-                // Lost a concurrent rotation race by milliseconds; do not clear cookies
-                return { kind: "grace" as const };
-            }
 
             await tx.refreshToken.create({
                 data: {
@@ -362,11 +410,6 @@ export async function refreshAccessToken(req: Request, res: Response) {
         if (result.kind === "unauthorized") {
             clearAuthCookies(res);
             return res.status(401).json({ message: "Unauthorized" });
-        }
-
-        if (result.kind === "grace") {
-            setAccessTokenCookie(res, newAccessToken);
-            return res.status(200).json({ message: "Access token refreshed successfully" });
         }
 
         setAuthCookies(res, newAccessToken, newRefreshToken);

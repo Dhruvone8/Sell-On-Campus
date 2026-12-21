@@ -1,6 +1,23 @@
 import type { WebSocket } from "ws";
 
 const userSockets = new Map<string, Set<WebSocket>>();
+const MAX_REVOCATION_TRACK_SIZE = 10_000;
+const userRevocationSeq = new Map<string, number>();
+
+export function getUserRevocationSeq(userId: string): number {
+    return userRevocationSeq.get(userId) ?? 0;
+}
+
+function bumpUserRevocationSeq(userId: string): void {
+    const next = (userRevocationSeq.get(userId) ?? 0) + 1;
+    if (!userRevocationSeq.has(userId) && userRevocationSeq.size >= MAX_REVOCATION_TRACK_SIZE) {
+        const oldestKey = userRevocationSeq.keys().next().value;
+        if (oldestKey !== undefined) {
+            userRevocationSeq.delete(oldestKey);
+        }
+    }
+    userRevocationSeq.set(userId, next);
+}
 
 export function addUserSocket(userId: string, socket: WebSocket) {
     let sockets = userSockets.get(userId);
@@ -52,6 +69,9 @@ export function disconnectUserSockets(
     code = 1008,
     reason = "Session revoked"
 ) {
+    // Bump epoch BEFORE sweeping so any in-flight WS handshake reading a stale DB snapshot refuses admission
+    bumpUserRevocationSeq(userId);
+
     const sockets = userSockets.get(userId);
     if (!sockets) {
         return;

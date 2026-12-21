@@ -2,7 +2,12 @@ import { WebSocketServer, WebSocket } from "ws";
 import type { Server } from "http";
 import { verifyAccessToken } from "../lib/auth/tokens.js";
 import { getAccessTokenFromCookie } from "./websocket.auth.js";
-import { addUserSocket, removeUserSocket, sendToUser } from "./websocket.manager.js";
+import {
+    addUserSocket,
+    getUserRevocationSeq,
+    removeUserSocket,
+    sendToUser,
+} from "./websocket.manager.js";
 import { isAllowedOrigin } from "../utils/origin.util.js";
 import { isProduction } from "../config/env.js";
 import { prisma } from "../lib/prisma.js";
@@ -85,6 +90,7 @@ export function initializeWebSocketServer(server: Server) {
             }
 
             const userId = payload.sub;
+            const revocationSeqBeforeAuth = getUserRevocationSeq(userId);
 
             // Verify user status and tokenVersion in database (block banned/suspended/revoked accounts)
             const user = await prisma.user.findUnique({
@@ -94,6 +100,16 @@ export function initializeWebSocketServer(server: Server) {
 
             if (!user || user.status !== "ACTIVE" || user.tokenVersion !== payload.tv) {
                 socket.close(1008, "Account suspended or session revoked");
+                return;
+            }
+
+            // Fence against concurrent password reset / moderation completing during the DB lookup above
+            if (getUserRevocationSeq(userId) !== revocationSeqBeforeAuth) {
+                socket.close(1008, "Account suspended or session revoked");
+                return;
+            }
+
+            if (socket.readyState !== WebSocket.OPEN) {
                 return;
             }
 
