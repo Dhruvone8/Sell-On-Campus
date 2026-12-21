@@ -28,7 +28,7 @@ export async function createMessage(req: Request, res: Response) {
     }
 
     if (!senderId) {
-        throw new AppError("Invalid sender Id", 400);
+        throw new AppError("Unauthenticated", 401);
     }
 
     if (!content && !imageFile) {
@@ -37,7 +37,7 @@ export async function createMessage(req: Request, res: Response) {
 
     const message = await createMessageService(conversationId, senderId, content, replyToId, imageFile);
 
-    return res.status(200).json({ message });
+    return res.status(201).json({ message });
 }
 
 export async function getConversationMessages(req: Request, res: Response) {
@@ -45,7 +45,7 @@ export async function getConversationMessages(req: Request, res: Response) {
     const { conversationId } = req.params;
 
     if (!userId) {
-        throw new AppError("Unauthenticated", 400);
+        throw new AppError("Unauthenticated", 401);
     }
 
     if (typeof conversationId !== "string") {
@@ -63,7 +63,7 @@ export async function getUserConversations(req: Request, res: Response) {
     const userId = req.userId;
 
     if (!userId) {
-        throw new AppError("Unauthenticated", 400);
+        throw new AppError("Unauthenticated", 401);
     }
 
     const { cursor, limit } = res.locals.validatedQuery;

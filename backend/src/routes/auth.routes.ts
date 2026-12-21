@@ -4,17 +4,28 @@ import {
     requestPasswordResetOtp, verifyPasswordResetOtp, resetPassword
 } from "../controllers/auth.controller.js";
 import { authRateLimiters } from "../utils/rate-limit.util.js";
+import { validate } from "../middleware/validate.middleware.js";
+import {
+    requestRegistrationOtpSchema,
+    verifyRegistrationOtpSchema,
+    registerSchema,
+    loginSchema,
+    logoutSchema,
+    requestPasswordResetOtpSchema,
+    verifyPasswordResetOtpSchema,
+    resetPasswordSchema,
+} from "../validators/auth.validator.js";
 
 const router = Router();
 
-router.post("/register/request-otp", authRateLimiters.otpRequest, requestRegistrationOtp);
-router.post("/register/verify-otp", authRateLimiters.otpVerify, verifyRegistrationOtp);
-router.post("/register", register);
-router.post("/login", authRateLimiters.login, login);
+router.post("/register/request-otp", authRateLimiters.otpRequest, validate(requestRegistrationOtpSchema), requestRegistrationOtp);
+router.post("/register/verify-otp", authRateLimiters.otpVerify, validate(verifyRegistrationOtpSchema), verifyRegistrationOtp);
+router.post("/register", validate(registerSchema), register);
+router.post("/login", authRateLimiters.login, validate(loginSchema), login);
 router.post("/refresh", refreshAccessToken);
-router.post("/logout", logout);
-router.post("/forgot-password", authRateLimiters.forgotPassword, requestPasswordResetOtp);
-router.post("/forgot-password/verify-otp", authRateLimiters.forgotPasswordVerify, verifyPasswordResetOtp);
-router.post("/reset-password", authRateLimiters.resetPassword, resetPassword);
+router.post("/logout", validate(logoutSchema), logout);
+router.post("/forgot-password", authRateLimiters.forgotPassword, validate(requestPasswordResetOtpSchema), requestPasswordResetOtp);
+router.post("/forgot-password/verify-otp", authRateLimiters.forgotPasswordVerify, validate(verifyPasswordResetOtpSchema), verifyPasswordResetOtp);
+router.post("/reset-password", authRateLimiters.resetPassword, validate(resetPasswordSchema), resetPassword);
 
-export default router;
+export default router;

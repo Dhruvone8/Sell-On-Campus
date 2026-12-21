@@ -2,6 +2,7 @@ import { prisma } from "../lib/prisma.js";
 import { env } from "../config/env.js";
 import { AppError } from "../lib/error.js";
 import { deleteCache } from "../lib/cache/cache.js";
+import { disconnectUserSockets } from "../websocket/websocket.manager.js";
 import {
     sendWarningEmail,
     sendListingRemovalEmail,
@@ -370,7 +371,20 @@ export async function resolveReport(input: ResolveReportInput) {
                 if (targetUser) {
                     await tx.user.update({
                         where: { id: targetUser.id },
-                        data: { status: userStatus },
+                        data: {
+                            status: userStatus,
+                            tokenVersion: { increment: 1 },
+                        },
+                    });
+
+                    await tx.refreshToken.updateMany({
+                        where: {
+                            userId: targetUser.id,
+                            revokedAt: null,
+                        },
+                        data: {
+                            revokedAt: new Date(),
+                        },
                     });
 
                     await tx.listing.updateMany({
@@ -389,6 +403,11 @@ export async function resolveReport(input: ResolveReportInput) {
     });
 
     const { report, targetUser } = resolved;
+
+    // Immediately disconnect open WebSockets for suspended/banned users after commit
+    if ((action === "USER_SUSPENDED" || action === "USER_BANNED") && targetUser) {
+        disconnectUserSockets(targetUser.id, 1008, "Account suspended or banned");
+    }
 
     // Invalidate caches after database transaction succeeds
     if (action === "LISTING_REMOVED") {

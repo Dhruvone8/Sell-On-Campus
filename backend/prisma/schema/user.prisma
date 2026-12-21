@@ -15,8 +15,9 @@ model User {
   email        String @unique
   passwordHash String
 
-  role   Role       @default(STUDENT)
-  status UserStatus @default(ACTIVE)
+  role         Role       @default(STUDENT)
+  status       UserStatus @default(ACTIVE)
+  tokenVersion Int        @default(0)
 
   department         String?
   year               Int?
@@ -38,6 +39,8 @@ model User {
   emailOutbox EmailOutbox[]
 
   pushSubscriptions PushSubscription[]
+
+  refreshTokens RefreshToken[]
 
   reportsMade     Report[] @relation("Reporter")
   reportsAgainst  Report[] @relation("ReportedUser")

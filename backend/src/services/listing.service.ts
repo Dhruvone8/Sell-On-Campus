@@ -191,7 +191,11 @@ export async function createListing(data: CreateListingData) {
     }
 }
 
-export async function getListingById(listingId: string, requesterId?: string) {
+export async function getListingById(
+    listingId: string,
+    requesterId?: string,
+    requesterTokenVersion?: number
+) {
     const listing = await prisma.listing.findUnique({
         where: {
             id: listingId
@@ -221,13 +225,15 @@ export async function getListingById(listingId: string, requesterId?: string) {
     }
 
     if (listing.status === "REMOVED_BY_ADMIN") {
-        let canView = Boolean(requesterId && requesterId === listing.sellerId);
-        if (!canView && requesterId) {
+        let canView = false;
+        if (requesterId && requesterTokenVersion !== undefined) {
             const viewer = await prisma.user.findUnique({
                 where: { id: requesterId },
-                select: { role: true, status: true },
+                select: { role: true, status: true, tokenVersion: true },
             });
-            canView = viewer?.role === "ADMIN" && viewer.status === "ACTIVE";
+            if (viewer && viewer.status === "ACTIVE" && viewer.tokenVersion === requesterTokenVersion) {
+                canView = requesterId === listing.sellerId || viewer.role === "ADMIN";
+            }
         }
         if (!canView) {
             throw new AppError("Listing not Found", 404);

@@ -1,15 +1,43 @@
+import { randomUUID } from "node:crypto";
 import type { Request, Response } from "express";
 import { prisma } from "../lib/prisma.js";
 import { cleanupOtp, requestOtp, verifyOtpCode } from "../services/auth/otp.service.js";
 import { sendPasswordResetOtpEmail, sendRegistrationOtpEmail } from "../services/email/email.service.js";
 import argon2 from "argon2";
 import {
-    createAccessToken, createPasswordResetToken, createRefreshToken, verifyAccessToken, verifyPasswordResetToken, verifyRefreshToken
+    REFRESH_TOKEN_TTL_MS,
+    createAccessToken,
+    createPasswordResetToken,
+    createRefreshToken,
+    hashToken,
+    verifyAccessToken,
+    verifyPasswordResetToken,
+    verifyRefreshToken,
 } from "../lib/auth/tokens.js";
-import { setAuthCookies, setAccessTokenCookie, clearAuthCookies } from "../lib/auth/cookies.js";
+import { setAuthCookies, clearAuthCookies } from "../lib/auth/cookies.js";
 import { normalizeEmail, isCollegeEmail } from "../lib/validation/email.js";
 import { isValidPushEndpoint } from "../validators/notification.validator.js";
 import { OTP_LENGTH, OTP_REGEX } from "../lib/auth/otp.js";
+import { disconnectUserSockets } from "../websocket/websocket.manager.js";
+
+const REFRESH_ROTATION_GRACE_MS = 10_000; // 10s grace window for concurrent multi-tab refreshes
+
+async function createAndStoreSessionTokens(userId: string, tokenVersion: number) {
+    const accessToken = await createAccessToken(userId, tokenVersion);
+    const refreshToken = await createRefreshToken(userId, tokenVersion);
+    const tokenHash = hashToken(refreshToken);
+
+    await prisma.refreshToken.create({
+        data: {
+            userId,
+            tokenHash,
+            familyId: randomUUID(),
+            expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
+        },
+    });
+
+    return { accessToken, refreshToken };
+}
 
 export async function requestRegistrationOtp(req: Request, res: Response) {
     try {
@@ -163,8 +191,10 @@ export async function register(req: Request, res: Response) {
             return newUser;
         });
 
-        const accessToken = await createAccessToken(user.id);
-        const refreshToken = await createRefreshToken(user.id);
+        const { accessToken, refreshToken } = await createAndStoreSessionTokens(
+            user.id,
+            user.tokenVersion
+        );
 
         setAuthCookies(res, accessToken, refreshToken);
 
@@ -196,15 +226,7 @@ export async function login(req: Request, res: Response) {
             },
         });
 
-        if (!user) {
-            return res.status(401).json({ message: "Invalid Email or Password" });
-        }
-
-        if (user.status !== "ACTIVE") {
-            return res.status(403).json({ message: "Account is Banned or Suspended" });
-        }
-
-        if (!user.passwordHash) {
+        if (!user || !user.passwordHash) {
             return res.status(401).json({ message: "Invalid Email or Password" });
         }
 
@@ -214,8 +236,14 @@ export async function login(req: Request, res: Response) {
             return res.status(401).json({ message: "Invalid Email or Password" });
         }
 
-        const accessToken = await createAccessToken(user.id,);
-        const refreshToken = await createRefreshToken(user.id);
+        if (user.status !== "ACTIVE") {
+            return res.status(403).json({ message: "Account is Banned or Suspended" });
+        }
+
+        const { accessToken, refreshToken } = await createAndStoreSessionTokens(
+            user.id,
+            user.tokenVersion
+        );
 
         setAuthCookies(res, accessToken, refreshToken);
 
@@ -230,39 +258,161 @@ export async function login(req: Request, res: Response) {
 
 export async function refreshAccessToken(req: Request, res: Response) {
     try {
-        const refreshToken = req.cookies.refreshToken;
+        const refreshToken = req.cookies?.refreshToken;
 
-        if (!refreshToken) {
+        if (!refreshToken || typeof refreshToken !== "string") {
             return res.status(401).json({ message: "Unauthorized" });
         }
 
-        let userId: string | null | undefined;
+        let verified: { userId: string; tokenVersion: number };
         try {
-            userId = await verifyRefreshToken(refreshToken);
+            verified = await verifyRefreshToken(refreshToken);
         } catch {
             // Invalid/expired refresh token: the session is genuinely dead.
             clearAuthCookies(res);
             return res.status(401).json({ message: "Unauthorized" });
         }
 
-        if (!userId) {
-            return res.status(401).json({ message: "Unauthorized" });
-        }
+        const { userId, tokenVersion } = verified;
+        const incomingHash = hashToken(refreshToken);
+        const now = new Date();
 
-        const user = await prisma.user.findUnique({
-            where: { id: userId },
-            select: { id: true, status: true }
+        const newAccessToken = await createAccessToken(userId, tokenVersion);
+        const newRefreshToken = await createRefreshToken(userId, tokenVersion);
+        const newRefreshHash = hashToken(newRefreshToken);
+
+        const result = await prisma.$transaction(async (tx) => {
+            const user = await tx.user.findUnique({
+                where: { id: userId },
+                select: { id: true, status: true, tokenVersion: true },
+            });
+
+            if (!user || user.tokenVersion !== tokenVersion) {
+                return { kind: "unauthorized" as const };
+            }
+
+            if (user.status !== "ACTIVE") {
+                return { kind: "forbidden" as const };
+            }
+
+            // Lock the presented token row so concurrent refreshes serialize cleanly
+            const lockedRows = await tx.$queryRaw<
+                {
+                    id: string;
+                    userId: string;
+                    familyId: string;
+                    expiresAt: Date;
+                    revokedAt: Date | null;
+                    replacedByHash: string | null;
+                }[]
+            >`
+                SELECT "id", "userId", "familyId", "expiresAt", "revokedAt", "replacedByHash"
+                FROM "RefreshToken"
+                WHERE "tokenHash" = ${incomingHash}
+                FOR UPDATE
+            `;
+            const stored = lockedRows[0];
+
+            if (!stored || stored.userId !== user.id || stored.expiresAt <= now) {
+                return { kind: "unauthorized" as const };
+            }
+
+            if (stored.revokedAt !== null) {
+                // Multi-tab / lost-response grace window:
+                // Valid only within REFRESH_ROTATION_GRACE_MS of the ORIGINAL rotation
+                // AND only if the current replacement token in the chain is still active.
+                const withinGrace =
+                    Boolean(stored.replacedByHash) &&
+                    now.getTime() - stored.revokedAt.getTime() <= REFRESH_ROTATION_GRACE_MS;
+
+                if (withinGrace && stored.replacedByHash) {
+                    const replacement = await tx.refreshToken.findUnique({
+                        where: { tokenHash: stored.replacedByHash },
+                        select: { id: true, userId: true, familyId: true, expiresAt: true, revokedAt: true },
+                    });
+
+                    if (
+                        replacement &&
+                        replacement.userId === user.id &&
+                        replacement.familyId === stored.familyId &&
+                        replacement.revokedAt === null &&
+                        replacement.expiresAt > now
+                    ) {
+                        const rotatedReplacement = await tx.refreshToken.updateMany({
+                            where: { id: replacement.id, revokedAt: null },
+                            data: {
+                                revokedAt: now,
+                                replacedByHash: newRefreshHash,
+                            },
+                        });
+
+                        if (rotatedReplacement.count === 1) {
+                            await tx.refreshToken.create({
+                                data: {
+                                    userId: user.id,
+                                    tokenHash: newRefreshHash,
+                                    familyId: stored.familyId,
+                                    expiresAt: new Date(now.getTime() + REFRESH_TOKEN_TTL_MS),
+                                },
+                            });
+
+                            // Advance grace pointer WITHOUT resetting stored.revokedAt so the 10s window cannot be extended
+                            await tx.refreshToken.update({
+                                where: { id: stored.id },
+                                data: { replacedByHash: newRefreshHash },
+                            });
+
+                            return { kind: "rotated" as const };
+                        }
+                    }
+
+                    // Replacement was already revoked/expired — fail closed and revoke family
+                    await tx.refreshToken.updateMany({
+                        where: { familyId: stored.familyId, revokedAt: null },
+                        data: { revokedAt: now },
+                    });
+                    return { kind: "unauthorized" as const };
+                }
+
+                // Reuse of a previously rotated/revoked token outside grace — revoke the entire session family
+                await tx.refreshToken.updateMany({
+                    where: { familyId: stored.familyId, revokedAt: null },
+                    data: { revokedAt: now },
+                });
+                return { kind: "unauthorized" as const };
+            }
+
+            await tx.refreshToken.update({
+                where: { id: stored.id },
+                data: {
+                    revokedAt: now,
+                    replacedByHash: newRefreshHash,
+                },
+            });
+
+            await tx.refreshToken.create({
+                data: {
+                    userId: user.id,
+                    tokenHash: newRefreshHash,
+                    familyId: stored.familyId,
+                    expiresAt: new Date(now.getTime() + REFRESH_TOKEN_TTL_MS),
+                },
+            });
+
+            return { kind: "rotated" as const };
         });
 
-        if (!user || user.status !== "ACTIVE") {
+        if (result.kind === "forbidden") {
             clearAuthCookies(res);
             return res.status(403).json({ message: "Account is suspended or deactivated" });
         }
 
-        const accessToken = await createAccessToken(user.id);
+        if (result.kind === "unauthorized") {
+            clearAuthCookies(res);
+            return res.status(401).json({ message: "Unauthorized" });
+        }
 
-        setAccessTokenCookie(res, accessToken);
-
+        setAuthCookies(res, newAccessToken, newRefreshToken);
         return res.status(200).json({ message: "Access token refreshed successfully" });
 
     } catch (error) {
@@ -274,27 +424,36 @@ export async function refreshAccessToken(req: Request, res: Response) {
 
 export async function logout(req: Request, res: Response) {
     try {
+        let userId: string | null = null;
+        const refreshToken = req.cookies?.refreshToken;
+
+        if (typeof refreshToken === "string" && refreshToken) {
+            try {
+                const verified = await verifyRefreshToken(refreshToken);
+                userId = verified.userId;
+                await prisma.refreshToken.updateMany({
+                    where: {
+                        tokenHash: hashToken(refreshToken),
+                        userId: verified.userId,
+                        revokedAt: null,
+                    },
+                    data: { revokedAt: new Date() },
+                }).catch(() => {});
+            } catch {
+                // Invalid/expired refresh token; proceed to cookie clear
+            }
+        }
+
         const endpoint = req.body?.endpoint;
         if (typeof endpoint === "string" && isValidPushEndpoint(endpoint)) {
-            let userId: string | null = null;
-
-            const accessToken = req.cookies?.accessToken;
-            if (typeof accessToken === "string" && accessToken) {
-                try {
-                    const { payload } = await verifyAccessToken(accessToken);
-                    if (payload.type === "access" && typeof payload.sub === "string") {
-                        userId = payload.sub;
-                    }
-                } catch {
-                    // Access token expired/invalid; fall back to refresh token
-                }
-            }
-
             if (!userId) {
-                const refreshToken = req.cookies?.refreshToken;
-                if (typeof refreshToken === "string" && refreshToken) {
+                const accessToken = req.cookies?.accessToken;
+                if (typeof accessToken === "string" && accessToken) {
                     try {
-                        userId = await verifyRefreshToken(refreshToken);
+                        const { payload } = await verifyAccessToken(accessToken);
+                        if (payload.type === "access" && typeof payload.sub === "string") {
+                            userId = payload.sub;
+                        }
                     } catch {
                         // Unauthenticated logout; do not delete any DB records
                     }
@@ -385,14 +544,18 @@ export async function verifyPasswordResetOtp(req: Request, res: Response) {
         const user = await prisma.user.findUnique({
             where: {
                 email: normalizedEmail,
-            }
-        })
+            },
+            select: {
+                id: true,
+                tokenVersion: true,
+            },
+        });
 
         if (!user) {
             return res.status(400).json({ message: "Invalid or expired OTP" });
         }
 
-        const resetToken = await createPasswordResetToken(user.id);
+        const resetToken = await createPasswordResetToken(user.id, user.tokenVersion);
 
         return res.status(200).json({ message: "OTP verified successfully", resetToken });
 
@@ -411,36 +574,53 @@ export async function resetPassword(req: Request, res: Response) {
         }
 
         if (typeof newPassword !== "string" || newPassword.length < 6) {
-            return res.status(400).json({ message: "Password must be atleast 6 characters long" })
+            return res.status(400).json({ message: "Password must be atleast 6 characters long" });
         }
 
-        const userId = await verifyPasswordResetToken(resetToken);
-
-        const user = await prisma.user.findUnique({
-            where: {
-                id: userId,
-            }
-        });
-
-        if (!user) {
-            return res.status(400).json({ message: "Invalid reset request" });
+        let verified: { userId: string; tokenVersion: number };
+        try {
+            verified = await verifyPasswordResetToken(resetToken);
+        } catch {
+            return res.status(401).json({ message: "Invalid or expired reset token" });
         }
 
+        const { userId, tokenVersion } = verified;
         const hashedPassword = await argon2.hash(newPassword);
 
-        await prisma.user.update({
-            where: {
-                id: userId,
-            },
-            data: {
-                passwordHash: hashedPassword,
+        const updatedCount = await prisma.$transaction(async (tx) => {
+            // Atomically match tokenVersion and increment it so the reset token is strictly single-use
+            // and all previously issued access/refresh tokens become invalid immediately.
+            const updated = await tx.user.updateMany({
+                where: { id: userId, tokenVersion },
+                data: {
+                    passwordHash: hashedPassword,
+                    tokenVersion: { increment: 1 },
+                },
+            });
+
+            if (updated.count === 0) {
+                return 0;
             }
+
+            await tx.refreshToken.updateMany({
+                where: { userId, revokedAt: null },
+                data: { revokedAt: new Date() },
+            });
+
+            return updated.count;
         });
+
+        if (updatedCount === 0) {
+            return res.status(401).json({ message: "Invalid or expired reset token" });
+        }
+
+        disconnectUserSockets(userId, 1008, "Password changed");
+        clearAuthCookies(res);
 
         return res.status(200).json({ message: "Password Reset Successfully" });
 
     } catch (error) {
         console.error("Password reset error: ", error);
-        return res.status(401).json({ message: "Invalid or expired reset token" });
+        return res.status(500).json({ message: "Internal Server Error" });
     }
 }

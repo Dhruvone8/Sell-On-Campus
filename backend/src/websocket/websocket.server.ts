@@ -2,7 +2,12 @@ import { WebSocketServer, WebSocket } from "ws";
 import type { Server } from "http";
 import { verifyAccessToken } from "../lib/auth/tokens.js";
 import { getAccessTokenFromCookie } from "./websocket.auth.js";
-import { addUserSocket, removeUserSocket, sendToUser } from "./websocket.manager.js";
+import {
+    addUserSocket,
+    getUserRevocationSeq,
+    removeUserSocket,
+    sendToUser,
+} from "./websocket.manager.js";
 import { isAllowedOrigin } from "../utils/origin.util.js";
 import { isProduction } from "../config/env.js";
 import { prisma } from "../lib/prisma.js";
@@ -79,21 +84,32 @@ export function initializeWebSocketServer(server: Server) {
 
             const { payload } = await verifyAccessToken(accessToken);
 
-            if (payload.type !== "access" || typeof payload.sub !== "string") {
+            if (payload.type !== "access" || typeof payload.sub !== "string" || typeof payload.tv !== "number") {
                 socket.close(1008, "Invalid Access Token");
                 return;
             }
 
             const userId = payload.sub;
+            const revocationSeqBeforeAuth = getUserRevocationSeq(userId);
 
-            // Verify user status in database (block banned or suspended accounts)
+            // Verify user status and tokenVersion in database (block banned/suspended/revoked accounts)
             const user = await prisma.user.findUnique({
                 where: { id: userId },
-                select: { status: true }
+                select: { status: true, tokenVersion: true }
             });
 
-            if (!user || user.status !== "ACTIVE") {
-                socket.close(1008, "Account suspended or deactivated");
+            if (!user || user.status !== "ACTIVE" || user.tokenVersion !== payload.tv) {
+                socket.close(1008, "Account suspended or session revoked");
+                return;
+            }
+
+            // Fence against concurrent password reset / moderation completing during the DB lookup above
+            if (getUserRevocationSeq(userId) !== revocationSeqBeforeAuth) {
+                socket.close(1008, "Account suspended or session revoked");
+                return;
+            }
+
+            if (socket.readyState !== WebSocket.OPEN) {
                 return;
             }
 
