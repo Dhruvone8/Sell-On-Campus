@@ -20,7 +20,7 @@ import { isValidPushEndpoint } from "../validators/notification.validator.js";
 import { OTP_LENGTH, OTP_REGEX } from "../lib/auth/otp.js";
 import { disconnectUserSockets } from "../websocket/websocket.manager.js";
 
-const REFRESH_ROTATION_GRACE_MS = 10_000; // 10s grace window for concurrent multi-tab refreshes
+const REFRESH_ROTATION_GRACE_MS = 60_000; // 60s grace window for slow/dropped responses (e.g. Render cold starts) and concurrent tabs
 
 async function createAndStoreSessionTokens(userId: string, tokenVersion: number) {
     const accessToken = await createAccessToken(userId, tokenVersion);

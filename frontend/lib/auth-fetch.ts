@@ -18,6 +18,11 @@ export const SESSION_EXPIRED_EVENT = "soc:session-expired";
  */
 export type RefreshResult = "ok" | "expired" | "network";
 
+const REFRESH_LOCK_NAME = "soc_auth_refresh";
+const LAST_REFRESH_OK_KEY = "soc_last_refresh_ok_at";
+const CROSS_TAB_REFRESH_REUSE_MS = 2_000;
+const REFRESH_TIMEOUT_MS = 20_000;
+
 let installed = false;
 let inflightRefresh: Promise<RefreshResult> | null = null;
 let nativeFetch: typeof fetch | null = null;
@@ -29,20 +34,80 @@ export function isSessionExpiredResponse(res: Response): boolean {
   return sessionExpiredResponses.has(res);
 }
 
-/** Single-flight refresh: concurrent callers share the same request. */
+function getLastRefreshOkAt(): number {
+  try {
+    const raw = window.localStorage.getItem(LAST_REFRESH_OK_KEY);
+    const parsed = raw ? Number(raw) : 0;
+    return Number.isFinite(parsed) ? parsed : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function setLastRefreshOkAt(timestamp: number): void {
+  try {
+    window.localStorage.setItem(LAST_REFRESH_OK_KEY, String(timestamp));
+  } catch {
+    // Ignore storage failures (e.g. private mode / quota)
+  }
+}
+
+async function performRefreshRequest(): Promise<RefreshResult> {
+  const doFetch = nativeFetch ?? fetch;
+  // Separate timeout controller so a stalled refresh cannot block all tabs holding the Web Lock,
+  // while keeping individual callers' AbortSignals independent.
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), REFRESH_TIMEOUT_MS);
+  try {
+    const res = await doFetch(`${API_URL}/api/auth/refresh`, {
+      method: "POST",
+      credentials: "include",
+      signal: controller.signal,
+    });
+    if (res.ok) {
+      setLastRefreshOkAt(Date.now());
+      return "ok";
+    }
+    return res.status === 401 || res.status === 403 ? "expired" : "network";
+  } catch {
+    return "network";
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+/**
+ * Single-flight refresh across BOTH this tab and other open tabs (via Web Locks API)
+ * so two tabs never rotate the same refresh token cookie concurrently.
+ */
 export function refreshSession(): Promise<RefreshResult> {
   if (inflightRefresh) return inflightRefresh;
 
-  const doFetch = nativeFetch ?? fetch;
-  inflightRefresh = doFetch(`${API_URL}/api/auth/refresh`, {
-    method: "POST",
-    credentials: "include",
-  })
-    .then((res): RefreshResult => {
-      if (res.ok) return "ok";
-      return res.status === 401 || res.status === 403 ? "expired" : "network";
-    })
-    .catch((): RefreshResult => "network")
+  const requestedAt = Date.now();
+
+  const run = async (): Promise<RefreshResult> => {
+    const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
+    if (locks?.request) {
+      return locks.request(REFRESH_LOCK_NAME, async () => {
+        // If another tab completed a refresh while we waited on the lock, reuse the fresh cookies.
+        // Require age in [0, CROSS_TAB_REFRESH_REUSE_MS] so backward clock jumps cannot return stale "ok".
+        const lastOkAt = getLastRefreshOkAt();
+        const ageMs = Date.now() - lastOkAt;
+        if (
+          lastOkAt > 0 &&
+          ageMs >= 0 &&
+          ageMs <= CROSS_TAB_REFRESH_REUSE_MS &&
+          lastOkAt >= requestedAt - CROSS_TAB_REFRESH_REUSE_MS
+        ) {
+          return "ok";
+        }
+        return performRefreshRequest();
+      });
+    }
+    return performRefreshRequest();
+  };
+
+  inflightRefresh = run()
     .then((result) => {
       if (result === "expired" && typeof window !== "undefined") {
         window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));

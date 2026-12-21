@@ -13,6 +13,7 @@ import healthRoutes from "./routes/health.routes.js";
 import { isAllowedOrigin } from "./utils/origin.util.js";
 import { verifyMutationOrigin } from "./middleware/csrf.middleware.js";
 import { attachRequestId, notFoundHandler, globalErrorHandler } from "./middleware/error.middleware.js";
+import { requestLogger } from "./middleware/request-logger.middleware.js";
 
 const app = express();
 
@@ -21,6 +22,7 @@ app.set("trust proxy", 1);
 
 // Attach correlation/request ID before parsing so every response (incl. 400/413/404) carries one
 app.use(attachRequestId);
+app.use(requestLogger);
 
 app.use(
     cors({
