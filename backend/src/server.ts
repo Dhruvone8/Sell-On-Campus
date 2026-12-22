@@ -2,13 +2,13 @@ import { env } from "./config/env.js";
 import http from "http";
 import app from "./app.js";
 import { initializeWebSocketServer, closeWebSocketServer } from "./websocket/websocket.server.js";
-import { connectRedis } from "./lib/cache/redis.js";
+import { connectRedis, closeRedis } from "./lib/cache/redis.js";
 import { startEmailOutboxDispatcher, stopEmailOutboxDispatcher } from "./workers/email-outbox.dispatcher.js";
+import { startRetentionCleanup, stopRetentionCleanup } from "./workers/retention.cleanup.js";
 import { emailQueue } from "./lib/queue/email.queue.js";
-import connection from "./lib/queue/connection.js";
-import redis from "./lib/cache/redis.js";
-import { prisma } from "./lib/prisma.js";
-import { closeEmailWorker } from "./workers/email.worker.js";
+import { connectQueueConnection, closeQueueConnections } from "./lib/queue/connection.js";
+import { prisma, disconnectDatabase } from "./lib/prisma.js";
+import { startEmailWorker, closeEmailWorker } from "./workers/email.worker.js";
 
 const PORT = env.PORT;
 
@@ -37,17 +37,15 @@ try {
   console.error("[Server] Fatal: PostgreSQL connectivity check failed during startup:", error);
   await Promise.race([
     Promise.allSettled([
-      closeEmailWorker(),
-      emailQueue.close(),
-      connection.quit(),
-      prisma.$disconnect(),
+      closeRedis(),
+      closeQueueConnections(),
+      disconnectDatabase(),
     ]),
     new Promise((resolve) => {
       const t = setTimeout(resolve, 2000);
       t.unref();
     }),
   ]);
-  connection.disconnect();
   process.exit(1);
 }
 
@@ -57,15 +55,22 @@ initializeWebSocketServer(server);
 
 try {
   await connectRedis();
-  console.log("Connected to Redis successfully");
+  console.log("Connected to Redis (cache/rate-limit) successfully");
 } catch (error) {
-  console.warn("⚠️ Redis connection failed. Server will continue with caching and rate limiting disabled:", error);
+  console.warn("⚠️ Redis connection failed. Server will continue with caching and rate limiting degraded:", error);
 }
 
 server.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
 
+  void connectQueueConnection().catch((error) => {
+    console.warn("[Server] Queue Redis initial connect failed (will auto-retry):", error?.message || error);
+  });
+  void startEmailWorker().catch((error) => {
+    console.error("[Server] Failed to start email worker:", error);
+  });
   startEmailOutboxDispatcher();
+  startRetentionCleanup();
 });
 
 let isShuttingDown = false;
@@ -85,8 +90,9 @@ async function gracefulShutdown(signal: string) {
   shutdownTimeout.unref();
 
   try {
-    // 1. Stop Dispatcher from picking up new jobs
+    // 1. Stop background schedulers from picking up new work
     stopEmailOutboxDispatcher();
+    stopRetentionCleanup();
 
     // 2. Close WebSocket clients gracefully before terminating HTTP server
     await closeWebSocketServer(2000);
@@ -112,32 +118,19 @@ async function gracefulShutdown(signal: string) {
     console.log("[Server] Email worker closed.");
 
     // 5. Close BullMQ queue
-    await emailQueue.close();
+    await emailQueue.close().catch((err) => console.warn("[Server] Warning closing email queue:", err));
     console.log("[Server] Email queue closed.");
 
-    // 5. Close Node Redis connection (with safety fallback)
-    if (redis.isOpen) {
-      await Promise.race([
-        redis.quit(),
-        new Promise((resolve) => setTimeout(resolve, 2000)).then(() => {
-          redis.disconnect();
-        }),
-      ]).catch((err) => console.warn("[Server] Warning closing Node Redis:", err));
-      console.log("[Server] Node Redis connection closed.");
-    }
+    // 6. Close cache Redis and BullMQ Redis connections (with safety timeout)
+    await closeRedis();
+    console.log("[Server] Cache Redis connection closed.");
 
-    // 6. Close BullMQ Redis connection (with safety fallback)
-    await Promise.race([
-      connection.quit(),
-      new Promise((resolve) => setTimeout(resolve, 2000)).then(() => {
-        connection.disconnect();
-      }),
-    ]).catch((err) => console.warn("[Server] Warning closing BullMQ Redis:", err));
-    console.log("[Server] BullMQ Redis connection closed.");
+    await closeQueueConnections();
+    console.log("[Server] BullMQ Redis connections closed.");
 
-    // 7. Disconnect Prisma
-    await prisma.$disconnect();
-    console.log("[Server] Prisma disconnected.");
+    // 7. Disconnect Prisma and pg Pool
+    await disconnectDatabase();
+    console.log("[Server] Prisma and DB pool disconnected.");
 
     clearTimeout(shutdownTimeout);
     console.log("[Server] Graceful shutdown complete.");

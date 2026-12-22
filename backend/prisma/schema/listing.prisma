@@ -39,4 +39,7 @@ model Listing {
   updatedAt DateTime @updatedAt
 
   @@index([status, createdAt(sort: Desc)])
+  @@index([sellerId])
+  @@index([categoryId])
+  @@index([price])
 }

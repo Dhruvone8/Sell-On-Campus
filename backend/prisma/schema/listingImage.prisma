@@ -7,4 +7,6 @@ model ListingImage {
   listing   Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
 
   createdAt DateTime @default(now())
+
+  @@index([listingId])
 }

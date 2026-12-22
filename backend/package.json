@@ -9,6 +9,7 @@
     "build": "prisma generate && tsc",
     "start": "node dist/server.js",
     "dev:worker": "tsx src/workers/email.worker.ts",
+    "replay:emails": "tsx src/workers/replay-failed-emails.ts",
     "test:queue": "tsx src/workers/test.producer.ts"
   },
   "keywords": [],
@@ -38,7 +39,6 @@
     "multer": "^2.3.0",
     "pg": "^8.23.0",
     "prisma": "^7.9.1",
-    "redis": "^6.3.1",
     "resend": "^6.32.0",
     "typescript": "^7.0.2",
     "web-push": "^4.0.0",

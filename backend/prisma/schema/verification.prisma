@@ -16,4 +16,5 @@ model Verification {
   updatedAt DateTime @updatedAt
 
   @@index([email, purpose])
+  @@index([expiresAt])
 }

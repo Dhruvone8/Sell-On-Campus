@@ -27,4 +27,7 @@ model Conversation {
 
   @@unique([updatedAt, id])
   @@unique([listingId, buyerId, sellerId])
+  @@index([buyerId])
+  @@index([sellerId])
+  @@index([listingId])
 }

@@ -32,7 +32,9 @@ export interface SubscriptionData {
     };
 }
 
-// 3. Save or update a browser subscription for a user
+// 3. Save or update a browser subscription for a user.
+// Upsert intentionally rebinds a shared browser's push endpoint to the currently
+// authenticated user so the active account receives notifications on that device.
 export async function saveSubscription(userId: string, subscription: SubscriptionData) {
     return prisma.pushSubscription.upsert({
         where: {

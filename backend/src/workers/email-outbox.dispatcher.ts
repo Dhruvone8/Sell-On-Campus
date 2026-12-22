@@ -6,28 +6,35 @@ const BATCH_SIZE = 20;
 const POLL_INTERVAL = 5000;
 const STALE_DISPATCH_THRESHOLD_MS = 5 * 60 * 1000; // 5 minutes
 const RECONCILIATION_INTERVAL_TICKS = 12; // Reconcile every ~60 seconds (12 * 5000ms)
+const MAX_RECONCILE_ATTEMPTS = 5;
 
 let dispatcherInterval: NodeJS.Timeout | null = null;
 let isDispatching = false;
 let tickCount = 0;
 
 async function dispatchPendingEmails() {
-    const now = new Date();
-    const pendingEmails = await prisma.emailOutbox.findMany({
-        where: {
-            status: "PENDING",
-            OR: [
-                { scheduledFor: null },
-                { scheduledFor: { lte: now } },
-            ],
-        },
-        orderBy: {
-            createdAt: "asc",
-        },
-        take: BATCH_SIZE,
+    // Atomically claim PENDING rows using FOR UPDATE SKIP LOCKED so multiple
+    // backend replicas never scan or enqueue the same batch concurrently.
+    const claimedEmails = await prisma.$transaction(async (tx) => {
+        return tx.$queryRaw<{ id: string; type: string }[]>`
+            UPDATE "EmailOutbox"
+            SET "status" = 'DISPATCHED',
+                "dispatchedAt" = NOW(),
+                "updatedAt" = NOW()
+            WHERE "id" IN (
+                SELECT "id"
+                FROM "EmailOutbox"
+                WHERE "status" = 'PENDING'
+                  AND ("scheduledFor" IS NULL OR "scheduledFor" <= NOW())
+                ORDER BY "createdAt" ASC
+                LIMIT ${BATCH_SIZE}
+                FOR UPDATE SKIP LOCKED
+            )
+            RETURNING "id", "type"::text AS "type"
+        `;
     });
 
-    for (const email of pendingEmails) {
+    for (const email of claimedEmails) {
         try {
             await emailQueue.add(
                 email.type,
@@ -39,20 +46,15 @@ async function dispatchPendingEmails() {
                 }
             );
 
-            await prisma.emailOutbox.updateMany({
-                where: {
-                    id: email.id,
-                    status: "PENDING",
-                },
-                data: {
-                    status: "DISPATCHED",
-                    dispatchedAt: new Date(),
-                },
-            });
-
             console.log(`[EmailDispatcher] Dispatched Email: ${email.id}`);
         } catch (error) {
-            console.error(`[EmailDispatcher] Failed to dispatch email ${email.id}:`, error);
+            console.error(`[EmailDispatcher] Failed to enqueue email ${email.id}; reverting to PENDING:`, error);
+            await prisma.emailOutbox.updateMany({
+                where: { id: email.id, status: "DISPATCHED" },
+                data: { status: "PENDING", dispatchedAt: null },
+            }).catch((revertErr) => {
+                console.error(`[EmailDispatcher] Failed to revert email ${email.id} to PENDING:`, revertErr);
+            });
         }
     }
 }
@@ -67,6 +69,9 @@ async function reconcileStaleDispatchedEmails() {
                 dispatchedAt: {
                     lte: staleThreshold,
                 },
+            },
+            orderBy: {
+                dispatchedAt: "asc",
             },
             take: BATCH_SIZE,
         });
@@ -100,6 +105,24 @@ async function reconcileStaleDispatchedEmails() {
                             });
                             continue;
                         }
+                    }
+
+                    // Cap reconciliation re-queues so repeated Redis evictions cannot loop forever
+                    if (email.attempts >= MAX_RECONCILE_ATTEMPTS) {
+                        console.error(
+                            `[EmailDispatcher] Email ${email.id} exceeded max reconciliation attempts (${MAX_RECONCILE_ATTEMPTS}). Marking FAILED.`
+                        );
+                        await prisma.emailOutbox.updateMany({
+                            where: {
+                                id: email.id,
+                                status: { notIn: ["SENT", "CANCELLED"] },
+                            },
+                            data: {
+                                status: "FAILED",
+                                lastError: `Exceeded max reconciliation re-queue attempts (${MAX_RECONCILE_ATTEMPTS})`,
+                            },
+                        });
+                        continue;
                     }
 
                     // Re-queue missing job (UNREAD_MESSAGE_REMINDER re-verifies unread/push state in worker)
@@ -197,6 +220,23 @@ async function reconcileStaleDispatchedEmails() {
                                 }
                             });
                         }
+                    } else if (
+                        email.type === "REPORT_ALERT" ||
+                        email.type === "MODERATION_WARNING" ||
+                        email.type === "LISTING_REMOVED" ||
+                        email.type === "ACCOUNT_SUSPENSION"
+                    ) {
+                        console.log(`[EmailDispatcher] Job ${jobId} is completed in BullMQ. Reconciling DB status to SENT.`);
+                        await prisma.emailOutbox.updateMany({
+                            where: {
+                                id: email.id,
+                                status: { notIn: ["SENT", "CANCELLED"] },
+                            },
+                            data: {
+                                status: "SENT",
+                                sentAt: new Date(),
+                            },
+                        });
                     }
                 } else {
                     // Job is active, waiting, or delayed; BullMQ is still managing it

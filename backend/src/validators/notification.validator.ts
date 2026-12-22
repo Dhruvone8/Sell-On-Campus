@@ -3,10 +3,9 @@ import { z } from "zod";
 const ALLOWED_PUSH_HOST_PATTERNS = [
     /(^|\.)push\.apple\.com$/i,
     /(^|\.)notify\.windows\.com$/i,
-    /(^|\.)googleapis\.com$/i,
-    /(^|\.)google\.com$/i,
-    /(^|\.)services\.mozilla\.com$/i,
-    /(^|\.)mozilla\.com$/i,
+    /^fcm\.googleapis\.com$/i,
+    /^android\.googleapis\.com$/i,
+    /(^|\.)push\.services\.mozilla\.com$/i,
 ];
 
 /**
@@ -40,14 +39,15 @@ export const notificationsQuerySchema = z.object({
 export const subscribePushSchema = z.object({
     endpoint: z
         .string()
+        .max(2048, "Push endpoint URL is too long")
         .url("Valid push endpoint URL is required")
         .refine(
             isValidPushEndpoint,
             "Push endpoint must belong to an approved browser push service (Apple, Google, Mozilla, Microsoft)"
         ),
     keys: z.object({
-        p256dh: z.string().min(1, "p256dh key is required"),
-        auth: z.string().min(1, "auth key is required")
+        p256dh: z.string().min(1, "p256dh key is required").max(256, "Invalid p256dh key"),
+        auth: z.string().min(1, "auth key is required").max(128, "Invalid auth key"),
     }),
 });
 
@@ -55,6 +55,7 @@ export const subscribePushSchema = z.object({
 export const unsubscribePushSchema = z.object({
     endpoint: z
         .string()
+        .max(2048, "Push endpoint URL is too long")
         .url("Valid push endpoint url is required")
         .refine(
             isValidPushEndpoint,

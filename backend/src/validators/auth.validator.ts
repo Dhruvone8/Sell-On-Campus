@@ -47,7 +47,8 @@ export const loginSchema = z.object({
     email: emailSchema,
     password: z
         .string({ message: "Password is required" })
-        .min(6, "Password is required"),
+        .min(6, "Password is required")
+        .max(128, "Password must be at most 128 characters long"),
 });
 
 export const logoutSchema = z.object({

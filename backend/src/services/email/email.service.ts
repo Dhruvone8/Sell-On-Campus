@@ -14,6 +14,30 @@ import {
 
 export const UNREAD_REMINDER_DELAY_MS = 2 * 60 * 60 * 1000; // 2 hours
 export const UNREAD_REMINDER_COOLDOWN_MS = 24 * 60 * 60 * 1000; // 24 hours
+const EMAIL_SEND_TIMEOUT_MS = 10_000;
+const OTP_TRANSIENT_RETRY_DELAY_MS = 400;
+
+const PERMANENT_RESEND_ERROR_NAMES = new Set([
+    "validation_error",
+    "missing_required_field",
+    "invalid_idempotency_key",
+    "invalid_api_key",
+    "restricted_api_key",
+    "not_found",
+]);
+
+export class EmailDeliveryError extends Error {
+    readonly isPermanent: boolean;
+    readonly statusCode: number | undefined;
+
+    constructor(message: string, isPermanent: boolean, statusCode?: number) {
+        super(message);
+        this.name = "EmailDeliveryError";
+        this.isPermanent = isPermanent;
+        this.statusCode = statusCode;
+        Object.setPrototypeOf(this, EmailDeliveryError.prototype);
+    }
+}
 
 export type UnreadReminderSendAttempt = {
     email: string;
@@ -27,6 +51,38 @@ export interface UnreadMessageReminderPayload {
     conversationId: string;
     recipientId: string;
     sendAttempt?: UnreadReminderSendAttempt;
+}
+
+export interface ReportAlertEmailPayload {
+    to: string;
+    reason: string;
+    description?: string | undefined;
+    targetTitle: string;
+    targetType: "listing" | "user";
+    sellerName?: string | undefined;
+    sellerEmail?: string | undefined;
+    reporterName: string;
+    reporterEmail: string;
+}
+
+export interface ModerationWarningEmailPayload {
+    to: string;
+    reason: string;
+    notes?: string | undefined;
+}
+
+export interface ListingRemovalEmailPayload {
+    to: string;
+    listingTitle: string;
+    reason: string;
+    notes?: string | undefined;
+}
+
+export interface AccountSuspensionEmailPayload {
+    to: string;
+    action: "USER_SUSPENDED" | "USER_BANNED";
+    reason: string;
+    notes?: string | undefined;
 }
 
 export function getUnreadReminderDedupeKey(conversationId: string, recipientId: string): string {
@@ -51,6 +107,19 @@ export interface EmailAttachment {
     contentId?: string;
 }
 
+function classifyResendError(error: { name?: string; message?: string; statusCode?: number | null }): EmailDeliveryError {
+    const statusCode = typeof error.statusCode === "number" ? error.statusCode : undefined;
+    const isPermanent =
+        (statusCode !== undefined && statusCode >= 400 && statusCode < 500 && statusCode !== 429) ||
+        (typeof error.name === "string" && PERMANENT_RESEND_ERROR_NAMES.has(error.name));
+
+    return new EmailDeliveryError(
+        `Failed to send email: ${error.message || error.name || "Unknown error"}`,
+        isPermanent,
+        statusCode
+    );
+}
+
 export async function sendEmail(
     to: string,
     subject: string,
@@ -59,51 +128,97 @@ export async function sendEmail(
     attachments?: EmailAttachment[],
     idempotencyKey?: string
 ) {
-    const { error } = await resend.emails.send({
-        from: FROM_ADDRESS,
-        to,
-        subject,
-        text,
-        ...(html ? { html } : {}),
-        ...(attachments && attachments.length > 0 ? { attachments } : {}),
-    },
-        idempotencyKey ? { idempotencyKey } : undefined);
+    let timer: NodeJS.Timeout | undefined;
+    const sendPromise = resend.emails.send(
+        {
+            from: FROM_ADDRESS,
+            to,
+            subject,
+            text,
+            ...(html ? { html } : {}),
+            ...(attachments && attachments.length > 0 ? { attachments } : {}),
+        },
+        idempotencyKey ? { idempotencyKey } : undefined
+    );
+    // Prevent unhandled rejection if timeout wins the race
+    sendPromise.catch(() => {});
 
-    if (error) {
-        throw new Error(`Failed to send email: ${error.message}`);
+    let response: Awaited<typeof sendPromise>;
+    try {
+        response = await Promise.race([
+            sendPromise,
+            new Promise<never>((_, reject) => {
+                timer = setTimeout(
+                    () => reject(new EmailDeliveryError(`Email send timed out after ${EMAIL_SEND_TIMEOUT_MS}ms`, false)),
+                    EMAIL_SEND_TIMEOUT_MS
+                );
+                timer.unref();
+            }),
+        ]);
+    } finally {
+        if (timer) clearTimeout(timer);
+    }
+
+    if (response.error) {
+        throw classifyResendError(response.error);
+    }
+}
+
+async function sendWithSingleTransientRetry(fn: () => Promise<void>) {
+    try {
+        await fn();
+    } catch (error) {
+        if (error instanceof EmailDeliveryError && error.isPermanent) {
+            throw error;
+        }
+        const delay = OTP_TRANSIENT_RETRY_DELAY_MS + Math.floor(Math.random() * 200);
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        await fn();
     }
 }
 
 export async function sendRegistrationOtpEmail(email: string, otp: string) {
     const { subject, text, html } = renderRegistrationOtpEmail({ otp });
-    await sendEmail(email, subject, text, html);
+    await sendWithSingleTransientRetry(() => sendEmail(email, subject, text, html));
 }
 
 export async function sendPasswordResetOtpEmail(email: string, otp: string) {
     const { subject, text, html } = renderPasswordResetOtpEmail({ otp });
-    await sendEmail(email, subject, text, html);
+    await sendWithSingleTransientRetry(() => sendEmail(email, subject, text, html));
 }
 
 // --- Moderation Emails ---
 
-export async function sendWarningEmail(email: string, reason: string, notes?: string) {
+export async function sendWarningEmail(
+    email: string,
+    reason: string,
+    notes?: string,
+    idempotencyKey?: string
+) {
     const { subject, text, html } = renderWarningEmail({ reason, notes });
-    await sendEmail(email, subject, text, html);
+    await sendEmail(email, subject, text, html, undefined, idempotencyKey);
 }
 
-export async function sendListingRemovalEmail(email: string, listingTitle: string, reason: string, notes?: string) {
+export async function sendListingRemovalEmail(
+    email: string,
+    listingTitle: string,
+    reason: string,
+    notes?: string,
+    idempotencyKey?: string
+) {
     const { subject, text, html } = renderListingRemovalEmail({ listingTitle, reason, notes });
-    await sendEmail(email, subject, text, html);
+    await sendEmail(email, subject, text, html, undefined, idempotencyKey);
 }
 
 export async function sendAccountSuspensionEmail(
     email: string,
     action: "USER_SUSPENDED" | "USER_BANNED",
     reason: string,
-    notes?: string
+    notes?: string,
+    idempotencyKey?: string
 ) {
     const { subject, text, html } = renderAccountSuspensionEmail({ action, reason, notes });
-    await sendEmail(email, subject, text, html);
+    await sendEmail(email, subject, text, html, undefined, idempotencyKey);
 }
 
 export async function sendNewReportAlertEmail(
@@ -117,7 +232,8 @@ export async function sendNewReportAlertEmail(
         sellerEmail?: string | undefined;
         reporterName: string;
         reporterEmail: string;
-    }
+    },
+    idempotencyKey?: string
 ) {
     const queueUrl = `${env.FRONTEND_URL}/admin/reports`;
 
@@ -126,7 +242,7 @@ export async function sendNewReportAlertEmail(
         queueUrl,
     });
 
-    await sendEmail(adminEmail, subject, text, html);
+    await sendEmail(adminEmail, subject, text, html, undefined, idempotencyKey);
 }
 
 export async function sendWelcomeEmail(email: string, name: string, idempotencyKey?: string) {

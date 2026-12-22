@@ -50,5 +50,6 @@ model Report {
 
   @@index([status, createdAt(sort: Desc)])
   @@index([reporterId, listingId])
+  @@index([listingId])
   @@index([reportedUserId])
 }

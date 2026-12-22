@@ -1,0 +1,5 @@
+-- Add EmailType values for moderation and report alert emails (RES-002)
+ALTER TYPE "EmailType" ADD VALUE 'REPORT_ALERT';
+ALTER TYPE "EmailType" ADD VALUE 'MODERATION_WARNING';
+ALTER TYPE "EmailType" ADD VALUE 'LISTING_REMOVED';
+ALTER TYPE "EmailType" ADD VALUE 'ACCOUNT_SUSPENSION';

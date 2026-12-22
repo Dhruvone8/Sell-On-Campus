@@ -1,11 +1,21 @@
 import "dotenv/config";
-import { Worker, Job } from "bullmq";
-import connection from "../lib/queue/connection.js";
+import { pathToFileURL } from "node:url";
+import { Worker, Job, UnrecoverableError } from "bullmq";
+import { workerConnection, connectWorkerConnection, closeQueueConnections } from "../lib/queue/connection.js";
 import { prisma } from "../lib/prisma.js";
 import {
+    EmailDeliveryError,
+    sendAccountSuspensionEmail,
+    sendListingRemovalEmail,
+    sendNewReportAlertEmail,
     sendUnreadMessageReminderEmail,
+    sendWarningEmail,
     sendWelcomeEmail,
     UNREAD_REMINDER_COOLDOWN_MS,
+    type AccountSuspensionEmailPayload,
+    type ListingRemovalEmailPayload,
+    type ModerationWarningEmailPayload,
+    type ReportAlertEmailPayload,
     type UnreadMessageReminderPayload,
     type UnreadReminderSendAttempt,
 } from "../services/email/email.service.js";
@@ -150,93 +160,254 @@ async function processUnreadMessageReminder(
     return { outcome: "sent" };
 }
 
-const emailWorker = new Worker<EmailJobData, EmailJobResult>(
-    "email-queue",
-    async (job: Job<EmailJobData>) => {
-        console.log(`[EmailWorker] Processing Job: ${job.id}`);
+let emailWorker: Worker<EmailJobData, EmailJobResult> | null = null;
 
-        const outbox = await prisma.emailOutbox.findUnique({
-            where: { id: job.data.outboxId },
-        });
+async function markOutboxSent(outboxId: string): Promise<EmailJobResult> {
+    await prisma.emailOutbox.update({
+        where: { id: outboxId },
+        data: { status: "SENT", sentAt: new Date(), attempts: { increment: 1 }, lastError: null },
+    });
+    return { outcome: "sent" };
+}
 
-        if (!outbox) {
-            throw new Error(`Email outbox record not found: ${job.data.outboxId}`);
+async function runWithPermanentErrorHandling(fn: () => Promise<EmailJobResult>): Promise<EmailJobResult> {
+    try {
+        return await fn();
+    } catch (error) {
+        if (error instanceof EmailDeliveryError && error.isPermanent) {
+            throw new UnrecoverableError(error.message);
         }
+        throw error;
+    }
+}
 
-        if (outbox.status === "SENT" || outbox.status === "CANCELLED") {
-            return { outcome: outbox.status.toLowerCase() as "sent" | "cancelled" };
+export async function startEmailWorker(): Promise<Worker<EmailJobData, EmailJobResult>> {
+    if (emailWorker) {
+        return emailWorker;
+    }
+
+    // Do not block worker creation on initial connect failure; ioredis auto-retries via redisRetryStrategy
+    void connectWorkerConnection().catch((error) => {
+        console.warn("[EmailWorker] Initial Redis connect failed (will auto-retry):", error.message || error);
+    });
+
+    emailWorker = new Worker<EmailJobData, EmailJobResult>(
+        "email-queue",
+        async (job: Job<EmailJobData>) => {
+            console.log(`[EmailWorker] Processing Job: ${job.id}`);
+
+            const outbox = await prisma.emailOutbox.findUnique({
+                where: { id: job.data.outboxId },
+            });
+
+            if (!outbox) {
+                throw new UnrecoverableError(`Email outbox record not found: ${job.data.outboxId}`);
+            }
+
+            if (outbox.status === "SENT" || outbox.status === "CANCELLED") {
+                return { outcome: outbox.status.toLowerCase() as "sent" | "cancelled" };
+            }
+
+            return runWithPermanentErrorHandling(async () => {
+                if (outbox.type === "WELCOME_EMAIL") {
+                    const payload = outbox.payload as Partial<{ email: string; name: string }> | null;
+                    if (!payload?.email || !payload?.name) {
+                        throw new UnrecoverableError(`Malformed WELCOME_EMAIL payload for outbox ${outbox.id}`);
+                    }
+                    await sendWelcomeEmail(payload.email, payload.name, `welcome-email-${outbox.id}`);
+
+                    await prisma.$transaction([
+                        prisma.emailOutbox.update({
+                            where: { id: outbox.id },
+                            data: { status: "SENT", sentAt: new Date(), attempts: { increment: 1 }, lastError: null },
+                        }),
+                        prisma.user.update({
+                            where: { id: outbox.userId },
+                            data: { welcomeEmailSentAt: new Date() },
+                        }),
+                    ]);
+
+                    console.log(`[EmailWorker] Welcome email sent: ${outbox.id}`);
+                    return { outcome: "sent" };
+                }
+
+                if (outbox.type === "UNREAD_MESSAGE_REMINDER") {
+                    return processUnreadMessageReminder(
+                        outbox.id,
+                        outbox.payload as Partial<UnreadMessageReminderPayload> | null
+                    );
+                }
+
+                if (outbox.type === "REPORT_ALERT") {
+                    const payload = outbox.payload as Partial<ReportAlertEmailPayload> | null;
+                    if (
+                        !payload?.to ||
+                        !payload?.reason ||
+                        !payload?.targetTitle ||
+                        (payload?.targetType !== "listing" && payload?.targetType !== "user") ||
+                        !payload?.reporterName ||
+                        !payload?.reporterEmail
+                    ) {
+                        throw new UnrecoverableError(`Malformed REPORT_ALERT payload for outbox ${outbox.id}`);
+                    }
+                    await sendNewReportAlertEmail(
+                        payload.to,
+                        {
+                            reason: payload.reason,
+                            description: payload.description,
+                            targetTitle: payload.targetTitle,
+                            targetType: payload.targetType,
+                            sellerName: payload.sellerName,
+                            sellerEmail: payload.sellerEmail,
+                            reporterName: payload.reporterName,
+                            reporterEmail: payload.reporterEmail,
+                        },
+                        `report-alert-${outbox.id}`
+                    );
+                    console.log(`[EmailWorker] Report alert email sent: ${outbox.id}`);
+                    return markOutboxSent(outbox.id);
+                }
+
+                if (outbox.type === "MODERATION_WARNING") {
+                    const payload = outbox.payload as Partial<ModerationWarningEmailPayload> | null;
+                    if (!payload?.to || !payload?.reason) {
+                        throw new UnrecoverableError(`Malformed MODERATION_WARNING payload for outbox ${outbox.id}`);
+                    }
+                    await sendWarningEmail(payload.to, payload.reason, payload.notes, `moderation-warning-${outbox.id}`);
+                    console.log(`[EmailWorker] Moderation warning email sent: ${outbox.id}`);
+                    return markOutboxSent(outbox.id);
+                }
+
+                if (outbox.type === "LISTING_REMOVED") {
+                    const payload = outbox.payload as Partial<ListingRemovalEmailPayload> | null;
+                    if (!payload?.to || !payload?.listingTitle || !payload?.reason) {
+                        throw new UnrecoverableError(`Malformed LISTING_REMOVED payload for outbox ${outbox.id}`);
+                    }
+                    await sendListingRemovalEmail(
+                        payload.to,
+                        payload.listingTitle,
+                        payload.reason,
+                        payload.notes,
+                        `listing-removed-${outbox.id}`
+                    );
+                    console.log(`[EmailWorker] Listing removal email sent: ${outbox.id}`);
+                    return markOutboxSent(outbox.id);
+                }
+
+                if (outbox.type === "ACCOUNT_SUSPENSION") {
+                    const payload = outbox.payload as Partial<AccountSuspensionEmailPayload> | null;
+                    if (
+                        !payload?.to ||
+                        (payload?.action !== "USER_SUSPENDED" && payload?.action !== "USER_BANNED") ||
+                        !payload?.reason
+                    ) {
+                        throw new UnrecoverableError(`Malformed ACCOUNT_SUSPENSION payload for outbox ${outbox.id}`);
+                    }
+                    await sendAccountSuspensionEmail(
+                        payload.to,
+                        payload.action,
+                        payload.reason,
+                        payload.notes,
+                        `account-suspension-${outbox.id}`
+                    );
+                    console.log(`[EmailWorker] Account suspension email sent: ${outbox.id}`);
+                    return markOutboxSent(outbox.id);
+                }
+
+                throw new UnrecoverableError(`Unsupported email type: ${String(outbox.type)}`);
+            });
+        },
+        {
+            connection: workerConnection,
+            concurrency: 5,
+            settings: {
+                backoffStrategy: (attemptsMade: number, type?: string) => {
+                    if (type === "exponential-jitter") {
+                        const base = Math.min(2000 * 2 ** Math.max(attemptsMade - 1, 0), 30_000);
+                        const jitter = Math.floor(Math.random() * 1000);
+                        return base + jitter;
+                    }
+                    return 2000;
+                },
+            },
         }
+    );
 
-        if (outbox.type === "WELCOME_EMAIL") {
-            const payload = outbox.payload as { email: string; name: string };
-            await sendWelcomeEmail(payload.email, payload.name, `welcome-email-${outbox.id}`);
+    emailWorker.on("completed", (job) => {
+        console.log(`[EmailWorker] Job ${job.id} completed`);
+    });
 
-            await prisma.$transaction([
-                prisma.emailOutbox.update({
-                    where: { id: outbox.id },
-                    data: { status: "SENT", sentAt: new Date(), attempts: { increment: 1 }, lastError: null },
-                }),
-                prisma.user.update({
-                    where: { id: outbox.userId },
-                    data: { welcomeEmailSentAt: new Date() },
-                }),
-            ]);
+    emailWorker.on("failed", async (job, error) => {
+        try {
+            console.error(`[EmailWorker] Job: ${job?.id} failed:`, error.message);
 
-            console.log(`[EmailWorker] Welcome email sent: ${outbox.id}`);
-            return { outcome: "sent" };
-        }
-
-        if (outbox.type === "UNREAD_MESSAGE_REMINDER") {
-            return processUnreadMessageReminder(
-                outbox.id,
-                outbox.payload as Partial<UnreadMessageReminderPayload> | null
+            if (
+                job &&
+                (error instanceof UnrecoverableError || job.attemptsMade >= (job.opts.attempts ?? 1))
+            ) {
+                await prisma.emailOutbox.updateMany({
+                    where: {
+                        id: job.data.outboxId,
+                        status: { notIn: ["SENT", "CANCELLED"] },
+                    },
+                    data: {
+                        status: "FAILED",
+                        attempts: job.attemptsMade,
+                        lastError: error.message,
+                    },
+                });
+                console.log(`[EmailWorker] Outbox record ${job.data.outboxId} marked as FAILED.`);
+            }
+        } catch (dbError) {
+            console.error(
+                `[EmailWorker] Failed to update outbox record ${job?.data?.outboxId} status to FAILED (PostgreSQL may be unreachable):`,
+                dbError
             );
         }
+    });
 
-        throw new Error(`Unsupported email type: ${outbox.type}`);
-    },
-    {
-        connection,
-        concurrency: 5,
-    }
-);
+    emailWorker.on("error", (error) => {
+        console.error("[EmailWorker] Worker error:", error.message || error);
+    });
 
-emailWorker.on("completed", (job) => {
-    console.log(`[EmailWorker] Job ${job.id} completed`);
-});
-
-emailWorker.on("failed", async (job, error) => {
-    try {
-        console.error(`[EmailWorker] Job: ${job?.id} failed:`, error.message);
-
-        if (job && job.attemptsMade >= (job.opts.attempts ?? 1)) {
-            await prisma.emailOutbox.updateMany({
-                where: {
-                    id: job.data.outboxId,
-                    status: { notIn: ["SENT", "CANCELLED"] },
-                },
-                data: {
-                    status: "FAILED",
-                    attempts: job.attemptsMade,
-                    lastError: error.message,
-                },
-            });
-            console.log(`[EmailWorker] Outbox record ${job.data.outboxId} marked as FAILED.`);
-        }
-    } catch (dbError) {
-        console.error(
-            `[EmailWorker] Failed to update outbox record ${job?.data?.outboxId} status to FAILED (PostgreSQL may be unreachable):`,
-            dbError
-        );
-    }
-});
-
-console.log("[EmailWorker] Email worker is running...");
+    console.log("[EmailWorker] Email worker is running...");
+    return emailWorker;
+}
 
 export async function closeEmailWorker() {
+    if (!emailWorker) {
+        return;
+    }
+
     console.log("[EmailWorker] Closing worker...");
+    const workerToClose = emailWorker;
+    emailWorker = null;
 
-    await emailWorker.close();
-
+    await workerToClose.close();
     console.log("[EmailWorker] Worker closed.");
+}
+
+// Allow standalone execution via `npm run dev:worker` without auto-starting on import
+const isMainModule =
+    Boolean(process.argv[1]) &&
+    import.meta.url === pathToFileURL(process.argv[1]!).href;
+
+if (isMainModule) {
+    void startEmailWorker()
+        .then(() => {
+            const shutdownStandalone = async (signal: string) => {
+                console.log(`[EmailWorker] ${signal} received. Shutting down...`);
+                await closeEmailWorker();
+                await closeQueueConnections();
+                await prisma.$disconnect();
+                process.exit(0);
+            };
+
+            process.on("SIGTERM", () => void shutdownStandalone("SIGTERM"));
+            process.on("SIGINT", () => void shutdownStandalone("SIGINT"));
+        })
+        .catch((error) => {
+            console.error("[EmailWorker] Fatal startup error:", error);
+            process.exit(1);
+        });
 }

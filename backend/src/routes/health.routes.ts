@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import { prisma } from "../lib/prisma.js";
-import redis from "../lib/cache/redis.js";
+import redis, { isRedisReady } from "../lib/cache/redis.js";
 
 const router = Router();
 
@@ -41,7 +41,7 @@ async function checkDatabase(): Promise<DependencyCheck> {
 async function checkRedis(): Promise<DependencyCheck> {
     const start = Date.now();
     try {
-        if (!redis.isReady) {
+        if (!isRedisReady()) {
             return { status: "down", latencyMs: Date.now() - start };
         }
         await withTimeout(redis.ping(), CHECK_TIMEOUT_MS);
