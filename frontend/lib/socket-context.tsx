@@ -147,7 +147,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
         }
       };
 
-      socket.onclose = () => {
+      socket.onclose = (event) => {
         if (socketRef.current === socket) {
           socketRef.current = null;
           setRawConnected(false);
@@ -155,6 +155,12 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
 
         // If this socket was closed intentionally (e.g., logout or cleanup), do NOT reconnect
         if (intentionalCloseSocketsRef.current.has(socket)) {
+          return;
+        }
+
+        // Do not auto-reconnect when evicted for exceeding max concurrent tabs/connections,
+        // otherwise tabs bounce each other off in a continuous eviction loop.
+        if (event.code === 1008 && event.reason === "Too many active connections") {
           return;
         }
 

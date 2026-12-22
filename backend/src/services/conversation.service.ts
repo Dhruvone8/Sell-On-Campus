@@ -86,20 +86,36 @@ export async function createConversation(listingId: string, buyerId: string) {
         return existingConversation;
     }
 
-    return prisma.conversation.create({
-        data: {
-            listingId,
-            buyerId,
-            sellerId: listing.sellerId,
+    try {
+        return await prisma.conversation.create({
+            data: {
+                listingId,
+                buyerId,
+                sellerId: listing.sellerId,
 
-            participants: {
-                create: [
-                    { userId: buyerId },
-                    { userId: listing.sellerId },
-                ],
+                participants: {
+                    create: [
+                        { userId: buyerId },
+                        { userId: listing.sellerId },
+                    ],
+                },
             },
-        },
-    });
+        });
+    } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+            const existing = await prisma.conversation.findUnique({
+                where: {
+                    listingId_buyerId_sellerId: {
+                        listingId,
+                        buyerId,
+                        sellerId: listing.sellerId,
+                    },
+                },
+            });
+            if (existing) return existing;
+        }
+        throw error;
+    }
 }
 
 const MESSAGE_REPLY_SELECT = {

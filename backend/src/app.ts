@@ -35,7 +35,8 @@ app.use(
 
             return callback(null, false);
         },
-        credentials: true
+        credentials: true,
+        exposedHeaders: ["Retry-After"],
     })
 );
 

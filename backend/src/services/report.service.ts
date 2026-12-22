@@ -3,12 +3,7 @@ import { env } from "../config/env.js";
 import { AppError } from "../lib/error.js";
 import { deleteCache } from "../lib/cache/cache.js";
 import { disconnectUserSockets } from "../websocket/websocket.manager.js";
-import {
-    sendWarningEmail,
-    sendListingRemovalEmail,
-    sendAccountSuspensionEmail,
-    sendNewReportAlertEmail,
-} from "./email/email.service.js";
+import { Prisma } from "../generated/prisma/client.js";
 import type { ReportReason, ReportStatus, ReportAction } from "../generated/prisma/client.js";
 
 // --- Student: Submit Report ---
@@ -81,6 +76,7 @@ export async function createReport(input: CreateReportInput) {
     }
 
     // Prevent duplicate pending reports from the same reporter on the same target
+    const reportTargetType = listingId ? "LISTING" : "USER";
     const existing = await prisma.report.findFirst({
         where: listingId
             ? {
@@ -91,8 +87,8 @@ export async function createReport(input: CreateReportInput) {
             : {
                 reporterId,
                 status: "PENDING",
+                targetType: "USER",
                 reportedUserId: effectiveReportedUserId,
-                listingId: null,
             },
     });
 
@@ -100,21 +96,30 @@ export async function createReport(input: CreateReportInput) {
         throw new AppError("You already have a pending report for this item", 409);
     }
 
-    const report = await prisma.report.create({
-        data: {
-            reporterId,
-            reason,
-            ...(description ? { description } : {}),
-            ...(listingId ? { listingId } : {}),
-            ...(effectiveReportedUserId ? { reportedUserId: effectiveReportedUserId } : {}),
-        },
-        select: {
-            id: true,
-            reason: true,
-            status: true,
-            createdAt: true,
-        },
-    });
+    let report;
+    try {
+        report = await prisma.report.create({
+            data: {
+                targetType: reportTargetType,
+                reporterId,
+                reason,
+                ...(description ? { description } : {}),
+                ...(listingId ? { listingId } : {}),
+                ...(effectiveReportedUserId ? { reportedUserId: effectiveReportedUserId } : {}),
+            },
+            select: {
+                id: true,
+                reason: true,
+                status: true,
+                createdAt: true,
+            },
+        });
+    } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+            throw new AppError("You already have a pending report for this item", 409);
+        }
+        throw error;
+    }
 
     // Notify administrators asynchronously (email + in-app notification)
     try {
@@ -129,44 +134,49 @@ export async function createReport(input: CreateReportInput) {
             }),
         ]);
 
-        const adminEmails = new Set<string>();
+        const adminByEmail = new Map<string, { email: string; userId: string }>();
         for (const admin of admins) {
-            adminEmails.add(admin.email);
+            adminByEmail.set(admin.email.toLowerCase(), { email: admin.email, userId: admin.id });
         }
 
-        if (env.ADMIN_EMAIL) {
-            adminEmails.add(env.ADMIN_EMAIL);
+        if (env.ADMIN_EMAIL && !adminByEmail.has(env.ADMIN_EMAIL.toLowerCase())) {
+            // EmailOutbox.userId references User(id); anchor external ADMIN_EMAIL alerts to an active admin (or reporter if none)
+            adminByEmail.set(env.ADMIN_EMAIL.toLowerCase(), {
+                email: env.ADMIN_EMAIL,
+                userId: admins[0]?.id ?? reporterId,
+            });
         }
 
-        const emailList = Array.from(adminEmails);
-        const emailPromises = emailList.map((email) =>
-            sendNewReportAlertEmail(email, {
+        const outboxEntries = Array.from(adminByEmail.values()).map(({ email, userId }) => ({
+            type: "REPORT_ALERT" as const,
+            status: "PENDING" as const,
+            userId,
+            payload: {
+                to: email,
                 reason,
                 ...(description ? { description } : {}),
                 targetTitle,
                 targetType,
-                sellerName,
-                sellerEmail,
+                ...(sellerName ? { sellerName } : {}),
+                ...(sellerEmail ? { sellerEmail } : {}),
                 reporterName: reporter?.name || "Student",
                 reporterEmail: reporter?.email || "Unknown",
-            })
-        );
+            },
+        }));
 
-        if (admins.length > 0) {
-            await prisma.notification.createMany({
-                data: admins.map((admin) => ({
-                    userId: admin.id,
-                    message: `New report submitted: ${reason.replace(/_/g, " ")} on "${targetTitle}". Review in Moderation Queue.`,
-                })),
-            });
-        }
-
-        const results = await Promise.allSettled(emailPromises);
-        results.forEach((res, idx) => {
-            if (res.status === "rejected") {
-                console.error(`Failed to send report alert email to ${emailList[idx]}:`, res.reason);
-            }
-        });
+        await Promise.all([
+            outboxEntries.length > 0
+                ? prisma.emailOutbox.createMany({ data: outboxEntries })
+                : Promise.resolve(),
+            admins.length > 0
+                ? prisma.notification.createMany({
+                    data: admins.map((admin) => ({
+                        userId: admin.id,
+                        message: `New report submitted: ${reason.replace(/_/g, " ")} on "${targetTitle}". Review in Moderation Queue.`,
+                    })),
+                })
+                : Promise.resolve(),
+        ]);
     } catch (notifyError) {
         console.error("Failed to notify admins of new report:", notifyError);
     }
@@ -399,6 +409,69 @@ export async function resolveReport(input: ResolveReportInput) {
             }
         }
 
+        // Enqueue moderation email inside the same DB transaction for guaranteed delivery & retries
+        switch (action) {
+            case "DISMISSED":
+                break;
+
+            case "WARNING_ISSUED": {
+                if (targetUser?.email) {
+                    await tx.emailOutbox.create({
+                        data: {
+                            type: "MODERATION_WARNING",
+                            status: "PENDING",
+                            userId: targetUser.id,
+                            payload: {
+                                to: targetUser.email,
+                                reason: report.reason,
+                                ...(notes ? { notes } : {}),
+                            },
+                        },
+                    });
+                }
+                break;
+            }
+
+            case "LISTING_REMOVED": {
+                if (report.listing?.seller.id && report.listing?.seller.email && report.listing?.title) {
+                    await tx.emailOutbox.create({
+                        data: {
+                            type: "LISTING_REMOVED",
+                            status: "PENDING",
+                            userId: report.listing.seller.id,
+                            payload: {
+                                to: report.listing.seller.email,
+                                listingTitle: report.listing.title,
+                                reason: report.reason,
+                                ...(notes ? { notes } : {}),
+                            },
+                        },
+                    });
+                }
+                break;
+            }
+
+            case "USER_SUSPENDED":
+            case "USER_BANNED": {
+                if (targetUser?.email) {
+                    await tx.emailOutbox.create({
+                        data: {
+                            type: "ACCOUNT_SUSPENSION",
+                            status: "PENDING",
+                            userId: targetUser.id,
+                            payload: {
+                                to: targetUser.email,
+                                action,
+                                reason: report.reason,
+                                ...(notes ? { notes } : {}),
+                            },
+                        },
+                    });
+                }
+                break;
+            }
+        }
+
         return { report, targetUser };
     });
 
@@ -420,50 +493,6 @@ export async function resolveReport(input: ResolveReportInput) {
         if (report.listingId) {
             await deleteCache(`listing:${report.listingId}`);
         }
-    }
-
-    // Send moderation emails — catch only email errors so email issues do not fail the completed DB resolution
-    try {
-        switch (action) {
-            case "DISMISSED":
-                break;
-
-            case "WARNING_ISSUED": {
-                const targetEmail = targetUser?.email;
-                if (targetEmail) {
-                    await sendWarningEmail(targetEmail, report.reason, notes);
-                }
-                break;
-            }
-
-            case "LISTING_REMOVED": {
-                if (report.listing?.seller.email && report.listing?.title) {
-                    await sendListingRemovalEmail(
-                        report.listing.seller.email,
-                        report.listing.title,
-                        report.reason,
-                        notes,
-                    );
-                }
-                break;
-            }
-
-            case "USER_SUSPENDED":
-            case "USER_BANNED": {
-                if (targetUser?.email) {
-                    await sendAccountSuspensionEmail(
-                        targetUser.email,
-                        action,
-                        report.reason,
-                        notes,
-                    );
-                }
-                break;
-            }
-        }
-    } catch (emailError) {
-        // Log email failures but don't fail the request — the DB resolution succeeded
-        console.error("Failed to send moderation email:", emailError);
     }
 
     return { message: "Report resolved successfully" };

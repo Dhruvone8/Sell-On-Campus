@@ -20,9 +20,9 @@ const router = Router();
 
 router.post("/register/request-otp", authRateLimiters.otpRequest, validate(requestRegistrationOtpSchema), requestRegistrationOtp);
 router.post("/register/verify-otp", authRateLimiters.otpVerify, validate(verifyRegistrationOtpSchema), verifyRegistrationOtp);
-router.post("/register", validate(registerSchema), register);
+router.post("/register", authRateLimiters.register, validate(registerSchema), register);
 router.post("/login", authRateLimiters.login, validate(loginSchema), login);
-router.post("/refresh", refreshAccessToken);
+router.post("/refresh", authRateLimiters.refresh, refreshAccessToken);
 router.post("/logout", validate(logoutSchema), logout);
 router.post("/forgot-password", authRateLimiters.forgotPassword, validate(requestPasswordResetOtpSchema), requestPasswordResetOtp);
 router.post("/forgot-password/verify-otp", authRateLimiters.forgotPasswordVerify, validate(verifyPasswordResetOtpSchema), verifyPasswordResetOtp);

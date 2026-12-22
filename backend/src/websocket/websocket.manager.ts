@@ -1,6 +1,7 @@
 import type { WebSocket } from "ws";
 
 const userSockets = new Map<string, Set<WebSocket>>();
+const MAX_SOCKETS_PER_USER = 5;
 const MAX_REVOCATION_TRACK_SIZE = 10_000;
 const userRevocationSeq = new Map<string, number>();
 
@@ -25,6 +26,23 @@ export function addUserSocket(userId: string, socket: WebSocket) {
     if (!sockets) {
         sockets = new Set();
         userSockets.set(userId, sockets);
+    }
+
+    while (sockets.size >= MAX_SOCKETS_PER_USER) {
+        const oldestSocket = sockets.values().next().value;
+        if (!oldestSocket) break;
+        sockets.delete(oldestSocket);
+        try {
+            if (oldestSocket.readyState === oldestSocket.OPEN || oldestSocket.readyState === oldestSocket.CONNECTING) {
+                oldestSocket.close(1008, "Too many active connections");
+            }
+        } catch {
+            try {
+                oldestSocket.terminate();
+            } catch {
+                // ignore termination errors
+            }
+        }
     }
 
     sockets.add(socket);

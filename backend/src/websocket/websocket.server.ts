@@ -48,11 +48,15 @@ async function getConversationParticipants(conversationId: string) {
 }
 
 export function initializeWebSocketServer(server: Server) {
-    const wss = new WebSocketServer({ server });
+    const wss = new WebSocketServer({ server, maxPayload: MAX_WS_PAYLOAD_BYTES });
     wssInstance = wss;
 
     wss.on("connection", async (socket: AliveWebSocket, request) => {
         socket.isAlive = true;
+
+        socket.on("error", (error) => {
+            console.error("WebSocket Error: ", error);
+        });
 
         socket.on("pong", () => {
             socket.isAlive = true;
@@ -198,10 +202,6 @@ export function initializeWebSocketServer(server: Server) {
             socket.on("close", () => {
                 removeUserSocket(userId, socket);
                 console.log("WebSocket Client Disconnected: ", userId);
-            });
-
-            socket.on("error", (error) => {
-                console.error("WebSocket Error: ", error);
             });
         } catch (error) {
             console.error("WebSocket auth error:", error);

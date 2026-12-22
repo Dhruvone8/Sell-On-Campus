@@ -21,8 +21,15 @@ enum ReportAction {
   USER_BANNED
 }
 
+enum ReportTargetType {
+  LISTING
+  USER
+}
+
 model Report {
   id String @id @default(uuid())
+
+  targetType ReportTargetType
 
   reason      ReportReason
   description String?
@@ -50,5 +57,6 @@ model Report {
 
   @@index([status, createdAt(sort: Desc)])
   @@index([reporterId, listingId])
+  @@index([listingId])
   @@index([reportedUserId])
 }
