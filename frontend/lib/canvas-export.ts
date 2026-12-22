@@ -9,11 +9,18 @@ interface ExportCanvasOptions {
   quality: number;
   baseName: string;
   errorMessage: string;
+  preserveFallbackBlob?: boolean;
 }
 
 export async function exportCanvasToImageFile(
   canvas: HTMLCanvasElement,
-  { sourceMimeType, quality, baseName, errorMessage }: ExportCanvasOptions
+  {
+    sourceMimeType,
+    quality,
+    baseName,
+    errorMessage,
+    preserveFallbackBlob = false,
+  }: ExportCanvasOptions
 ): Promise<File> {
   const requestedType = sourceMimeType === "image/png" ? "image/png" : "image/webp";
 
@@ -21,13 +28,17 @@ export async function exportCanvasToImageFile(
     canvas.toBlob(resolve, requestedType, quality);
   });
 
-  // If WebP encoding isn't supported and canvas fell back to PNG (or null), retry JPEG
-  const finalBlob =
-    initialBlob && (requestedType === "image/png" || initialBlob.type === requestedType)
-      ? initialBlob
-      : (await new Promise<Blob | null>((resolve) => {
-          canvas.toBlob(resolve, "image/jpeg", quality);
-        })) || initialBlob;
+  // Preserve non-null fallback blobs (e.g. Safari WebP -> PNG) when alpha matters;
+  // otherwise retry JPEG when WebP encoding falls back to PNG or null.
+  const shouldUseInitial =
+    Boolean(initialBlob) &&
+    (preserveFallbackBlob || requestedType === "image/png" || initialBlob?.type === requestedType);
+
+  const finalBlob = shouldUseInitial
+    ? initialBlob
+    : (await new Promise<Blob | null>((resolve) => {
+        canvas.toBlob(resolve, "image/jpeg", quality);
+      })) || initialBlob;
 
   if (!finalBlob) {
     throw new Error(errorMessage);

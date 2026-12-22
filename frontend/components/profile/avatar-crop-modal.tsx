@@ -253,6 +253,7 @@ export function AvatarCropModal({ file, onCancel, onConfirm }: AvatarCropModalPr
         quality: 0.92,
         baseName: "profile-avatar",
         errorMessage: "Failed to export cropped image",
+        preserveFallbackBlob: true,
       });
 
       onConfirm(croppedFile);
