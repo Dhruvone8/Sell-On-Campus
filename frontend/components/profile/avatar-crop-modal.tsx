@@ -3,6 +3,7 @@
 
 import * as React from "react";
 import { createPortal } from "react-dom";
+import { exportCanvasToImageFile } from "@/lib/canvas-export";
 import { X, ZoomIn, ZoomOut, RotateCcw, Check, Move, Loader2 } from "lucide-react";
 
 const STAGE_SIZE = 300;
@@ -247,27 +248,11 @@ export function AvatarCropModal({ file, onCancel, onConfirm }: AvatarCropModalPr
       ctx.imageSmoothingQuality = "high";
       ctx.drawImage(img, sx, sy, sSize, sSize, 0, 0, OUTPUT_SIZE, OUTPUT_SIZE);
 
-      const exportType = file.type === "image/png" ? "image/png" : "image/webp";
-      const ext = exportType === "image/png" ? "png" : "webp";
-
-      const blob = await new Promise<Blob | null>((resolve) => {
-        canvas.toBlob(resolve, exportType, 0.92);
-      });
-
-      const finalBlob =
-        blob ||
-        (await new Promise<Blob | null>((resolve) => {
-          canvas.toBlob(resolve, "image/jpeg", 0.92);
-        }));
-
-      if (!finalBlob) {
-        throw new Error("Failed to export cropped image");
-      }
-
-      const finalExt = finalBlob.type === "image/jpeg" ? "jpg" : ext;
-      const croppedFile = new File([finalBlob], `profile-avatar.${finalExt}`, {
-        type: finalBlob.type,
-        lastModified: Date.now(),
+      const croppedFile = await exportCanvasToImageFile(canvas, {
+        sourceMimeType: file.type,
+        quality: 0.92,
+        baseName: "profile-avatar",
+        errorMessage: "Failed to export cropped image",
       });
 
       onConfirm(croppedFile);

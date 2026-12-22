@@ -4,14 +4,11 @@ import "./exchange.css";
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { GetListingsResponse, ListingPagination } from "@/lib/types";
-import {
-  MarketplaceHeader,
-
-  MarketplaceControls,
-  MarketplaceGrid,
-  MarketplacePagination,
-  FilterValues,
-} from "@/components/marketplace";
+import { MarketplaceHeader } from "@/components/marketplace/marketplace-header";
+import { MarketplaceControls } from "@/components/marketplace/marketplace-controls";
+import { MarketplaceGrid } from "@/components/marketplace/marketplace-grid";
+import { MarketplacePagination } from "@/components/marketplace/marketplace-pagination";
+import type { FilterValues } from "@/components/marketplace/filters";
 import { useListingsFeed } from "@/lib/queries/listings.queries";
 import type { ListingsFeedKeyParams } from "@/lib/query-keys";
 

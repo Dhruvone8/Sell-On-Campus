@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useAuth } from "@/lib/auth-context";
-import { CreateListingForm } from "@/components/create-listing";
+import { CreateListingForm } from "@/components/create-listing/create-listing-form";
 import { Lock, LogIn, UserPlus } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 
