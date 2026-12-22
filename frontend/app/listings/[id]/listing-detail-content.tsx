@@ -4,15 +4,13 @@ import * as React from "react";
 import Link from "next/link";
 import { Listing } from "@/lib/types";
 import { useAuth } from "@/lib/auth-context";
-import {
-  ListingBreadcrumbs,
-  ListingGallery,
-  ListingInfoCard,
-  ListingSellerCard,
-  ListingSpecsTable,
-  ListingSafetyCard,
-  RelatedListings,
-} from "@/components/listing-detail";
+import { ListingBreadcrumbs } from "@/components/listing-detail/listing-breadcrumbs";
+import { ListingGallery } from "@/components/listing-detail/listing-gallery";
+import { ListingInfoCard } from "@/components/listing-detail/listing-info-card";
+import { ListingSellerCard } from "@/components/listing-detail/listing-seller-card";
+import { ListingSpecsTable } from "@/components/listing-detail/listing-specs-table";
+import { ListingSafetyCard } from "@/components/listing-detail/listing-safety-card";
+import { RelatedListings } from "@/components/listing-detail/related-listings";
 import { ArrowLeft, PackageX } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useListingDetail } from "@/lib/queries/listings.queries";

@@ -5,7 +5,7 @@ import { MarketplaceGrid } from "@/components/marketplace/marketplace-grid";
 import { API_URL } from "@/lib/constants";
 import type { GetListingsResponse } from "@/lib/types";
 import type { ListingsFeedKeyParams } from "@/lib/query-keys";
-import type { FilterValues } from "@/components/marketplace";
+import type { FilterValues } from "@/components/marketplace/filters";
 
 const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL?.trim() || "https://selloncampus.site").replace(/\/+$/, "");
 

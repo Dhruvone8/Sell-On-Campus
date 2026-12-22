@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import ReactDOM from "react-dom";
 import "./globals.css";
-import { AppShell } from "@/components/layout";
+import { AppShell } from "@/components/layout/app-shell";
 import { APP_LOGO_URL, APP_FAVICON_URL, getFaviconUrl } from "@/lib/constants";
 
 const plusJakartaSans = localFont({

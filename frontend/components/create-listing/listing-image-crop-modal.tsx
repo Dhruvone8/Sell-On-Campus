@@ -3,6 +3,7 @@
 
 import * as React from "react";
 import { createPortal } from "react-dom";
+import { exportCanvasToImageFile } from "@/lib/canvas-export";
 import {
   X,
   ZoomIn,
@@ -25,12 +26,6 @@ const OUTPUT_WIDTH = 1200;
 const OUTPUT_HEIGHT = 900;
 const MAX_ZOOM = 3;
 const KEYBOARD_NUDGE_PX = 12;
-
-const MIME_TO_EXT: Record<string, string> = {
-  "image/webp": "webp",
-  "image/jpeg": "jpg",
-  "image/png": "png",
-};
 
 export type FrameBackgroundMode = "white" | "blur" | "dark";
 
@@ -503,29 +498,12 @@ export function ListingImageCropModal({
         renderedH * scaleRatioY
       );
 
-      const requestedType = file.type === "image/png" ? "image/png" : "image/webp";
-
-      const initialBlob = await new Promise<Blob | null>((resolve) => {
-        canvas.toBlob(resolve, requestedType, 0.9);
-      });
-
-      // If WebP encoding isn't supported and canvas fell back to PNG (or null), retry JPEG
-      const finalBlob =
-        initialBlob && (requestedType === "image/png" || initialBlob.type === requestedType)
-          ? initialBlob
-          : (await new Promise<Blob | null>((resolve) => {
-              canvas.toBlob(resolve, "image/jpeg", 0.9);
-            })) || initialBlob;
-
-      if (!finalBlob) {
-        throw new Error("Failed to export framed listing photo");
-      }
-
-      const finalExt = MIME_TO_EXT[finalBlob.type] ?? "png";
       const baseName = file.name.replace(/\.[^.]+$/, "") || "listing-photo";
-      const framedFile = new File([finalBlob], `${baseName}-framed.${finalExt}`, {
-        type: finalBlob.type,
-        lastModified: Date.now(),
+      const framedFile = await exportCanvasToImageFile(canvas, {
+        sourceMimeType: file.type,
+        quality: 0.9,
+        baseName: `${baseName}-framed`,
+        errorMessage: "Failed to export framed listing photo",
       });
 
       setIsExporting(false);

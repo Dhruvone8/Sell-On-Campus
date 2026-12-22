@@ -1,14 +1,12 @@
 import type { Metadata } from "next";
-import {
-  HeroSection,
-  CategoryGrid,
-  RecentListings,
-  HowItWorks,
-  TrustPillars,
-  FaqSection,
-  SocialShareBanner,
-  CtaBanner,
-} from "@/components/home";
+import { HeroSection } from "@/components/home/hero-section";
+import { CategoryGrid } from "@/components/home/category-grid";
+import { RecentListings } from "@/components/home/recent-listings";
+import { HowItWorks } from "@/components/home/how-it-works";
+import { TrustPillars } from "@/components/home/trust-pillars";
+import { FaqSection } from "@/components/home/faq-section";
+import { SocialShareBanner } from "@/components/home/social-share-banner";
+import { CtaBanner } from "@/components/home/cta-banner";
 import { CAMPUS_FAQS } from "@/components/home/faq-data";
 import { API_URL, APP_FAVICON_URL, APP_LOGO_URL } from "@/lib/constants";
 import type { GetListingsResponse, Listing } from "@/lib/types";
