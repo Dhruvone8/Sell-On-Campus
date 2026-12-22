@@ -4,6 +4,8 @@ import { AppError } from "../lib/error.js";
 const ALLOWED_IMAGE_FORMATS = ["jpg", "jpeg", "png", "webp"];
 const UPLOAD_TIMEOUT_MS = 15_000;
 const DELETE_TIMEOUT_MS = 10_000;
+const WEBP_RIFF_BYTES = Buffer.from([0x52, 0x49, 0x46, 0x46]); // "RIFF"
+const WEBP_TAG_BYTES = Buffer.from([0x57, 0x45, 0x42, 0x50]); // "WEBP"
 
 export function hasValidImageMagicBytes(buffer: Buffer): boolean {
     if (!buffer || buffer.length < 12) return false;
@@ -27,10 +29,10 @@ export function hasValidImageMagicBytes(buffer: Buffer): boolean {
         return true;
     }
 
-    // WebP: "RIFF" .... "WEBP"
+    // WebP: exact bytes "RIFF" .... "WEBP" (avoid ASCII decoding which strips high bits)
     if (
-        buffer.subarray(0, 4).toString("ascii") === "RIFF" &&
-        buffer.subarray(8, 12).toString("ascii") === "WEBP"
+        buffer.subarray(0, 4).equals(WEBP_RIFF_BYTES) &&
+        buffer.subarray(8, 12).equals(WEBP_TAG_BYTES)
     ) {
         return true;
     }
@@ -65,7 +67,18 @@ export function uploadImage(
             },
             (error, result) => {
                 clearTimeout(timer);
-                if (settled) return;
+                if (settled) {
+                    // Timeout already rejected the caller; clean up any asset Cloudinary still accepted
+                    if (!error && result?.public_id) {
+                        void deleteImage(result.public_id).catch((cleanupError) => {
+                            console.warn(
+                                `[Cloudinary] Failed to delete orphaned timed-out upload ${result.public_id}:`,
+                                cleanupError
+                            );
+                        });
+                    }
+                    return;
+                }
                 settled = true;
 
                 if (error) {

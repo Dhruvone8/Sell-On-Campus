@@ -109,9 +109,13 @@ export interface EmailAttachment {
 
 function classifyResendError(error: { name?: string; message?: string; statusCode?: number | null }): EmailDeliveryError {
     const statusCode = typeof error.statusCode === "number" ? error.statusCode : undefined;
+    // Resend documents 409 concurrent_idempotent_requests as retryable; keep payload-mismatch 409s permanent
+    const isConcurrentIdempotencyConflict =
+        statusCode === 409 && error.name === "concurrent_idempotent_requests";
     const isPermanent =
-        (statusCode !== undefined && statusCode >= 400 && statusCode < 500 && statusCode !== 429) ||
-        (typeof error.name === "string" && PERMANENT_RESEND_ERROR_NAMES.has(error.name));
+        !isConcurrentIdempotencyConflict &&
+        ((statusCode !== undefined && statusCode >= 400 && statusCode < 500 && statusCode !== 429) ||
+            (typeof error.name === "string" && PERMANENT_RESEND_ERROR_NAMES.has(error.name)));
 
     return new EmailDeliveryError(
         `Failed to send email: ${error.message || error.name || "Unknown error"}`,
@@ -129,6 +133,11 @@ export async function sendEmail(
     idempotencyKey?: string
 ) {
     let timer: NodeJS.Timeout | undefined;
+    const controller = new AbortController();
+    const requestOptions = {
+        ...(idempotencyKey ? { idempotencyKey } : {}),
+        signal: controller.signal,
+    };
     const sendPromise = resend.emails.send(
         {
             from: FROM_ADDRESS,
@@ -138,9 +147,9 @@ export async function sendEmail(
             ...(html ? { html } : {}),
             ...(attachments && attachments.length > 0 ? { attachments } : {}),
         },
-        idempotencyKey ? { idempotencyKey } : undefined
+        requestOptions
     );
-    // Prevent unhandled rejection if timeout wins the race
+    // Prevent unhandled rejection if timeout/abort wins the race
     sendPromise.catch(() => {});
 
     let response: Awaited<typeof sendPromise>;
@@ -148,10 +157,10 @@ export async function sendEmail(
         response = await Promise.race([
             sendPromise,
             new Promise<never>((_, reject) => {
-                timer = setTimeout(
-                    () => reject(new EmailDeliveryError(`Email send timed out after ${EMAIL_SEND_TIMEOUT_MS}ms`, false)),
-                    EMAIL_SEND_TIMEOUT_MS
-                );
+                timer = setTimeout(() => {
+                    controller.abort();
+                    reject(new EmailDeliveryError(`Email send timed out after ${EMAIL_SEND_TIMEOUT_MS}ms`, false));
+                }, EMAIL_SEND_TIMEOUT_MS);
                 timer.unref();
             }),
         ]);

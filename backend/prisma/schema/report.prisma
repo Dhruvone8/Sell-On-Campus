@@ -21,8 +21,15 @@ enum ReportAction {
   USER_BANNED
 }
 
+enum ReportTargetType {
+  LISTING
+  USER
+}
+
 model Report {
   id String @id @default(uuid())
+
+  targetType ReportTargetType
 
   reason      ReportReason
   description String?

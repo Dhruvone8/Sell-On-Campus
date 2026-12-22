@@ -77,6 +77,20 @@ function sleep(ms: number, signal: AbortSignal): Promise<boolean> {
   });
 }
 
+type FetchCountResult =
+  | { kind: "ok"; count: number }
+  | { kind: "retry"; retryAfterMs?: number }
+  | { kind: "stop" };
+
+function parseRetryAfterMs(headerValue: string | null): number | undefined {
+  if (!headerValue) return undefined;
+  const seconds = Number(headerValue.trim());
+  if (Number.isFinite(seconds) && seconds > 0) {
+    return Math.min(Math.max(Math.round(seconds * 1000), 1000), 30_000);
+  }
+  return undefined;
+}
+
 export function VisitorPill() {
   const [visitorCount, setVisitorCount] = React.useState<number | null>(null);
 
@@ -92,19 +106,22 @@ export function VisitorPill() {
           })
         : null;
 
-    async function fetchCount(url: string, init?: RequestInit): Promise<number | "retry" | "stop"> {
+    async function fetchCount(url: string, init?: RequestInit): Promise<FetchCountResult> {
       try {
         const res = await fetch(url, { ...init, signal: controller.signal });
         if (res.ok) {
           const data = await res.json();
           if (typeof data.totalVisitors === "number") {
-            return data.totalVisitors;
+            return { kind: "ok", count: data.totalVisitors };
           }
-          return "stop";
+          return { kind: "stop" };
         }
-        return res.status >= 500 ? "retry" : "stop";
+        if (res.status === 429) {
+          return { kind: "retry", retryAfterMs: parseRetryAfterMs(res.headers.get("Retry-After")) };
+        }
+        return res.status >= 500 ? { kind: "retry" } : { kind: "stop" };
       } catch {
-        return controller.signal.aborted ? "stop" : "retry";
+        return controller.signal.aborted ? { kind: "stop" } : { kind: "retry" };
       }
     }
 
@@ -116,48 +133,59 @@ export function VisitorPill() {
       for (let attempt = 0; attempt < maxAttempts; attempt++) {
         if (controller.signal.aborted) return;
 
+        let retryAfterMs: number | undefined;
         if (shouldRecordVisit) {
           const postResult = await fetchCount(`${API_URL}/api/stats/visit`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ visitorId }),
           });
-          if (typeof postResult === "number") {
+          if (postResult.kind === "ok") {
             if (!controller.signal.aborted) {
-              setVisitorCount(postResult);
-              writeCachedVisitorCount(postResult);
+              setVisitorCount(postResult.count);
+              writeCachedVisitorCount(postResult.count);
               markSessionRecorded();
             }
             return;
           }
-          if (postResult === "stop") {
-            // Non-5xx HTTP error on POST: break to read-only GET fallback
+          if (postResult.kind === "stop") {
+            // Non-retryable HTTP error on POST: break to read-only GET fallback
             break;
           }
+          retryAfterMs = postResult.retryAfterMs;
         } else {
           const getResult = await fetchCount(`${API_URL}/api/stats/visitors`);
-          if (typeof getResult === "number") {
+          if (getResult.kind === "ok") {
             if (!controller.signal.aborted) {
-              setVisitorCount(getResult);
-              writeCachedVisitorCount(getResult);
+              setVisitorCount(getResult.count);
+              writeCachedVisitorCount(getResult.count);
             }
             return;
           }
-          if (getResult === "stop") return;
+          if (getResult.kind === "stop") return;
+          retryAfterMs = getResult.retryAfterMs;
         }
 
         if (attempt < maxAttempts - 1) {
-          const ok = await sleep(2000 * 2 ** attempt, controller.signal);
+          const delayMs = retryAfterMs ?? 2000 * 2 ** attempt;
+          const ok = await sleep(delayMs, controller.signal);
           if (!ok) return;
         }
       }
 
-      // If POST failed (non-5xx or all retries exhausted), fall back to read-only GET (can serve Redis-cached count)
+      // If POST failed (non-retryable error or all retries exhausted), fall back to read-only GET (can serve Redis-cached count)
       if (shouldRecordVisit && !controller.signal.aborted) {
-        const getResult = await fetchCount(`${API_URL}/api/stats/visitors`);
-        if (typeof getResult === "number" && !controller.signal.aborted) {
-          setVisitorCount(getResult);
-          writeCachedVisitorCount(getResult);
+        for (let attempt = 0; attempt < 2; attempt++) {
+          if (controller.signal.aborted) return;
+          const getResult = await fetchCount(`${API_URL}/api/stats/visitors`);
+          if (getResult.kind === "ok" && !controller.signal.aborted) {
+            setVisitorCount(getResult.count);
+            writeCachedVisitorCount(getResult.count);
+            return;
+          }
+          if (getResult.kind !== "retry" || attempt === 1) return;
+          const ok = await sleep(getResult.retryAfterMs ?? 2000, controller.signal);
+          if (!ok) return;
         }
       }
     }

@@ -76,6 +76,7 @@ export async function createReport(input: CreateReportInput) {
     }
 
     // Prevent duplicate pending reports from the same reporter on the same target
+    const reportTargetType = listingId ? "LISTING" : "USER";
     const existing = await prisma.report.findFirst({
         where: listingId
             ? {
@@ -86,8 +87,8 @@ export async function createReport(input: CreateReportInput) {
             : {
                 reporterId,
                 status: "PENDING",
+                targetType: "USER",
                 reportedUserId: effectiveReportedUserId,
-                listingId: null,
             },
     });
 
@@ -99,6 +100,7 @@ export async function createReport(input: CreateReportInput) {
     try {
         report = await prisma.report.create({
             data: {
+                targetType: reportTargetType,
                 reporterId,
                 reason,
                 ...(description ? { description } : {}),

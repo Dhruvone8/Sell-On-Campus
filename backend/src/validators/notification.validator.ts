@@ -51,15 +51,11 @@ export const subscribePushSchema = z.object({
     }),
 });
 
-// Validate the endpoint when unsubscribing
+// Validate the endpoint when unsubscribing (no outbound request is made; allow removing legacy stored rows)
 export const unsubscribePushSchema = z.object({
     endpoint: z
-        .string()
-        .max(2048, "Push endpoint URL is too long")
-        .url("Valid push endpoint url is required")
-        .refine(
-            isValidPushEndpoint,
-            "Push endpoint must belong to an approved browser push service"
-        ),
+        .string({ message: "Push endpoint url is required" })
+        .min(1, "Push endpoint url is required")
+        .max(4096, "Push endpoint URL is too long"),
 });
 

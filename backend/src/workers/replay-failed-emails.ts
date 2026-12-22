@@ -1,4 +1,7 @@
 import { prisma, disconnectDatabase } from "../lib/prisma.js";
+import { emailQueue } from "../lib/queue/email.queue.js";
+import { connectQueueConnection, closeQueueConnections } from "../lib/queue/connection.js";
+import { Prisma } from "../generated/prisma/client.js";
 import type { EmailType } from "../generated/prisma/client.js";
 
 const VALID_EMAIL_TYPES = new Set<EmailType>([
@@ -56,6 +59,7 @@ async function main() {
         select: {
             id: true,
             type: true,
+            dedupeKey: true,
             attempts: true,
             lastError: true,
             updatedAt: true,
@@ -79,21 +83,100 @@ async function main() {
         return;
     }
 
-    const result = await prisma.emailOutbox.updateMany({
-        where: {
-            id: { in: failedRows.map((r) => r.id) },
-            status: "FAILED",
-        },
-        data: {
-            status: "PENDING",
-            attempts: 0,
-            lastError: null,
-            dispatchedAt: null,
-            scheduledFor: null,
-        },
-    });
+    await connectQueueConnection();
 
-    console.log(`[ReplayEmails] Reset ${result.count} row(s) back to PENDING for dispatcher pickup.`);
+    let replayedCount = 0;
+    let skippedConflictCount = 0;
+    let skippedQueueCount = 0;
+    const queuedUnreadDedupeKeys = new Set<string>();
+
+    for (const row of failedRows) {
+        if (row.type === "UNREAD_MESSAGE_REMINDER" && row.dedupeKey) {
+            if (queuedUnreadDedupeKeys.has(row.dedupeKey)) {
+                console.warn(
+                    `[ReplayEmails] Skipping ${row.id}: another failed reminder with dedupeKey="${row.dedupeKey}" was already replayed in this batch.`
+                );
+                skippedConflictCount++;
+                continue;
+            }
+
+            const existingActive = await prisma.emailOutbox.findFirst({
+                where: {
+                    id: { not: row.id },
+                    type: "UNREAD_MESSAGE_REMINDER",
+                    dedupeKey: row.dedupeKey,
+                    status: { in: ["PENDING", "DISPATCHED"] },
+                },
+                select: { id: true, status: true },
+            });
+
+            if (existingActive) {
+                console.warn(
+                    `[ReplayEmails] Skipping ${row.id}: active reminder ${existingActive.id} (${existingActive.status}) already exists for dedupeKey="${row.dedupeKey}".`
+                );
+                skippedConflictCount++;
+                continue;
+            }
+        }
+
+        const jobId = `email-outbox-${row.id}`;
+        try {
+            const job = await emailQueue.getJob(jobId);
+            if (job) {
+                const state = await job.getState();
+                if (state === "failed") {
+                    await job.remove();
+                    console.log(`[ReplayEmails] Removed retained failed BullMQ job ${jobId}.`);
+                } else {
+                    console.warn(
+                        `[ReplayEmails] Skipping ${row.id}: BullMQ job ${jobId} is currently in state "${state}".`
+                    );
+                    skippedQueueCount++;
+                    continue;
+                }
+            }
+        } catch (queueError) {
+            console.error(`[ReplayEmails] Skipping ${row.id}: failed to inspect/remove BullMQ job ${jobId}:`, queueError);
+            skippedQueueCount++;
+            continue;
+        }
+
+        try {
+            const updated = await prisma.emailOutbox.updateMany({
+                where: {
+                    id: row.id,
+                    status: "FAILED",
+                },
+                data: {
+                    status: "PENDING",
+                    attempts: 0,
+                    lastError: null,
+                    dispatchedAt: null,
+                    scheduledFor: null,
+                },
+            });
+
+            if (updated.count > 0) {
+                replayedCount++;
+                if (row.type === "UNREAD_MESSAGE_REMINDER" && row.dedupeKey) {
+                    queuedUnreadDedupeKeys.add(row.dedupeKey);
+                }
+            }
+        } catch (dbError) {
+            if (dbError instanceof Prisma.PrismaClientKnownRequestError && dbError.code === "P2002") {
+                console.warn(
+                    `[ReplayEmails] Skipping ${row.id}: unique conflict with an active reminder (dedupeKey="${row.dedupeKey ?? "null"}").`
+                );
+                skippedConflictCount++;
+                continue;
+            }
+            throw dbError;
+        }
+    }
+
+    console.log(
+        `[ReplayEmails] Done: replayed=${replayedCount}, skippedConflict=${skippedConflictCount}, skippedQueue=${skippedQueueCount}.`
+    );
 }
 
 main()
@@ -101,4 +184,10 @@ main()
         console.error("[ReplayEmails] Failed:", error);
         process.exitCode = 1;
     })
-    .finally(() => disconnectDatabase());
+    .finally(async () => {
+        if (!dryRun) {
+            await emailQueue.close().catch(() => {});
+            await closeQueueConnections().catch(() => {});
+        }
+        await disconnectDatabase();
+    });
