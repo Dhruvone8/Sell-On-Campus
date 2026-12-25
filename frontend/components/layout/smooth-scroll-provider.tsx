@@ -18,10 +18,8 @@ const PINCH_ZOOM_SCALE_THRESHOLD = 1.01;
  * - `lerp: 0.1` — responsive interpolation for desktop mousewheel/trackpad
  * - `duration: 1.2` — smooth scroll duration
  * - `smoothWheel: true` — smooths mouse-wheel events on desktop & responsive desktop viewports
- * - `syncTouch: true` — enables smooth momentum scrolling for touch devices & mobile viewports
- * - `syncTouchLerp: 0.08` — tuned interpolation for natural mobile swipe deceleration
- * - `touchMultiplier: 1.2` — calibrated touch velocity multiplier for fluid finger gestures
- * - `touchInertiaExponent: 1.7` — natural mobile touch inertia curve
+ * - `syncTouch: false` — lets mobile browsers handle touch scrolling, momentum, and
+ *   on-screen keyboard / input focus scrolling natively so focused fields don't snap back up
  * - `autoToggle: true` — automatically stops/starts Lenis when the page is hidden or visible
  * - `anchors: true` — smooth anchor-link navigation (#id jumps)
  * - `allowNestedScroll: true` — allows inner scrollable elements (modals, dropdowns, chat panels) to scroll normally
@@ -88,10 +86,7 @@ export function SmoothScrollProvider({
       lerp: 0.1,
       duration: 1.2,
       smoothWheel: true,
-      syncTouch: true,
-      syncTouchLerp: 0.08,
-      touchMultiplier: 1.2,
-      touchInertiaExponent: 1.7,
+      syncTouch: false,
       autoToggle: true,
       anchors: true,
       allowNestedScroll: true,
