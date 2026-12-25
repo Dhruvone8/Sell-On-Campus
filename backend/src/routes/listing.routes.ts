@@ -6,7 +6,7 @@ import {
     getCategories, deleteListing
 } from "../controllers/listing.controller.js";
 import {
-    createListingSchema, updateListingSchema, updateListingStatusSchema, paginationSchema, listingQuerySchema
+    createListingSchema, updateListingSchema, updateListingStatusSchema, myListingsQuerySchema, listingQuerySchema
 } from "../validators/listing.validator.js"
 import { uploadListingImages } from "../middleware/upload.middleware.js";
 import { listingRateLimiters } from "../utils/rate-limit.util.js";
@@ -16,7 +16,7 @@ const router = Router();
 const listingIdParam = validateParams(uuidParam("id"));
 
 router.get("/", validateQuery(listingQuerySchema), getListings);
-router.get("/me", requireAuth, validateQuery(paginationSchema), getMyListings);
+router.get("/me", requireAuth, validateQuery(myListingsQuerySchema), getMyListings);
 router.get("/categories", getCategories);
 router.get("/:id", listingIdParam, getListingById);
 router.post("/", requireAuth, listingRateLimiters.createListing, uploadListingImages, validate(createListingSchema), createListing);

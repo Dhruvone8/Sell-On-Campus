@@ -6,17 +6,14 @@ interface PageProps {
   params: Promise<{ id: string }>;
 }
 
-export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
-  const { id } = await params;
-  return {
-    title: "Edit Listing",
-    description: "Update details, price, condition, and status for your campus listing.",
-    robots: {
-      index: false,
-      follow: false,
-    },
-  };
-}
+export const metadata: Metadata = {
+  title: "Edit Listing",
+  description: "Update details, price, condition, and status for your campus listing.",
+  robots: {
+    index: false,
+    follow: false,
+  },
+};
 
 export default async function EditListingPage({ params }: PageProps) {
   const { id } = await params;

@@ -84,9 +84,11 @@ export const updateListingStatusSchema = z.object({
     status: z.enum(["ACTIVE", "RESERVED", "SOLD"]),
 });
 
-export const paginationSchema = z.object({
+export const myListingsQuerySchema = z.object({
     page: z.coerce.number().int().min(1).default(1),
     limit: z.coerce.number().int().min(1).max(50).default(10),
+    status: updateListingStatusSchema.shape.status.optional(),
+    search: z.string().trim().max(200).optional(),
 });
 
 export const listingQuerySchema = z.object({

@@ -8,69 +8,28 @@ import { useAuth } from "@/lib/auth-context";
 import { useInboxStore } from "@/lib/stores/inbox.store";
 import { useSocket } from "@/lib/socket-context";
 import { NotificationItem, NotificationData } from "./notification-item";
-import { API_URL } from "@/lib/constants";
+import { useNotificationsStore } from "@/lib/stores/notifications.store";
 import { cn } from "@/lib/utils";
 
 export function NotificationPopover() {
   const pathname = usePathname();
   const { isAuthenticated } = useAuth();
   const unreadNotificationsCount = useInboxStore((s) => s.unreadNotificationsCount);
-  const setUnreadNotificationsCount = useInboxStore((s) => s.setUnreadNotificationsCount);
+  const { notifications, isLoadingRecent: isLoading, isMarkingAll, load, receive, markRead } = useNotificationsStore();
   const { subscribe } = useSocket();
-
   const [isOpen, setIsOpen] = React.useState(false);
-  const [notifications, setNotifications] = React.useState<NotificationData[]>([]);
-  const [isLoading, setIsLoading] = React.useState(false);
-  const [isMarkingAll, setIsMarkingAll] = React.useState(false);
-
   const containerRef = React.useRef<HTMLDivElement>(null);
 
-  // Fetch recent notifications when popover is opened
-  const fetchRecentNotifications = React.useCallback(async () => {
-    if (!isAuthenticated) return;
-    setIsLoading(true);
-    try {
-      const res = await fetch(`${API_URL}/api/notifications?limit=8`, {
-        method: "GET",
-        credentials: "include",
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data.notifications)) {
-          setNotifications(data.notifications);
-          const unread = data.notifications.filter((n: NotificationData) => !n.isRead).length;
-          setUnreadNotificationsCount(unread);
-        }
-      }
-    } catch (err) {
-      console.error("Failed to fetch notifications:", err);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [isAuthenticated, setUnreadNotificationsCount]);
-
-  // Subscribe to live WebSocket notifications
   React.useEffect(() => {
     if (!isAuthenticated) return;
-
-    const unsubscribe = subscribe("notification:new", (data: unknown) => {
-      const newNotif = data as NotificationData;
-      if (newNotif && newNotif.id) {
-        setNotifications((prev) => [newNotif, ...prev.filter((n) => n.id !== newNotif.id)]);
-        setUnreadNotificationsCount((prev) => prev + 1);
-      }
-    });
-
-    return () => {
-      unsubscribe();
-    };
-  }, [isAuthenticated, subscribe, setUnreadNotificationsCount]);
+    return subscribe("notification:new", (data) => receive(data as NotificationData));
+  }, [isAuthenticated, subscribe, receive]);
 
   // Toggle popover
   const handleToggle = () => {
     if (!isOpen) {
       setIsOpen(true);
-      fetchRecentNotifications();
+      void load("recent");
     } else {
       setIsOpen(false);
     }
@@ -114,42 +73,6 @@ export function NotificationPopover() {
     };
   }, [pathname]);
 
-  // Mark single notification as read
-  const handleMarkRead = async (id: string) => {
-    setNotifications((prev) =>
-      prev.map((n) => (n.id === id ? { ...n, isRead: true } : n))
-    );
-    setUnreadNotificationsCount((prev) => Math.max(0, prev - 1));
-
-    try {
-      await fetch(`${API_URL}/api/notifications/${id}/read`, {
-        method: "PATCH",
-        credentials: "include",
-      });
-    } catch (err) {
-      console.error("Failed to mark notification read:", err);
-    }
-  };
-
-  // Mark all notifications as read
-  const handleMarkAllRead = async () => {
-    if (isMarkingAll) return;
-    setIsMarkingAll(true);
-    setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
-    setUnreadNotificationsCount(0);
-
-    try {
-      await fetch(`${API_URL}/api/notifications/read-all`, {
-        method: "PATCH",
-        credentials: "include",
-      });
-    } catch (err) {
-      console.error("Failed to mark all notifications read:", err);
-    } finally {
-      setIsMarkingAll(false);
-    }
-  };
-
   return (
     <div className="relative shrink-0" ref={containerRef}>
       {/* Bell Trigger Button */}
@@ -190,7 +113,7 @@ export function NotificationPopover() {
             {unreadNotificationsCount > 0 && (
               <button
                 type="button"
-                onClick={handleMarkAllRead}
+                onClick={() => void markRead()}
                 disabled={isMarkingAll}
                 className="text-xs font-semibold text-brand-600 hover:text-brand-700 flex items-center gap-1 transition-colors cursor-pointer"
               >
@@ -218,12 +141,12 @@ export function NotificationPopover() {
                 </p>
               </div>
             ) : (
-              notifications.map((notification) => (
+              notifications.slice(0, 8).map((notification) => (
                 <NotificationItem
                   key={notification.id}
                   notification={notification}
                   compact
-                  onMarkRead={handleMarkRead}
+                  onMarkRead={markRead}
                   onNavigate={() => setIsOpen(false)}
                 />
               ))

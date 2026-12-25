@@ -3,6 +3,8 @@ import {
   getUserProfile as getUserProfileService,
   updateUserProfile as updateUserProfileService,
 } from "../services/user.service.js";
+import { getUnreadMessageCounts } from "../services/conversation.service.js";
+import { countUnreadNotifications } from "../services/notification.service.js";
 
 export async function getMyProfile(req: Request, res: Response) {
   const userId = req.userId;
@@ -10,8 +12,12 @@ export async function getMyProfile(req: Request, res: Response) {
     return res.status(401).json({ message: "Unauthenticated" });
   }
 
-  const user = await getUserProfileService(userId);
-  return res.status(200).json({ user });
+  const [user, messages, unreadNotifications] = await Promise.all([
+    getUserProfileService(userId),
+    getUnreadMessageCounts(userId),
+    countUnreadNotifications(userId),
+  ]);
+  return res.status(200).json({ user, unreadMessages: messages.totalUnread, unreadNotifications });
 }
 
 export async function updateMyProfile(req: Request, res: Response) {

@@ -17,7 +17,11 @@ const PUSH_SUBSCRIPTION_SYNC_EVENT = "soc:push-subscription-changed";
 export function usePushNotifications() {
   const { isAuthenticated } = useAuth();
 
-  const [isSupported, setIsSupported] = React.useState(false);
+  const isSupported = React.useSyncExternalStore(
+    () => () => {},
+    () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window,
+    () => false
+  );
   const [permission, setPermission] = React.useState<NotificationPermission>("default");
   const [isSubscribed, setIsSubscribed] = React.useState(false);
   const [isChecking, setIsChecking] = React.useState(true);
@@ -64,20 +68,7 @@ export function usePushNotifications() {
 
   // Check browser support and existing subscription status
   React.useEffect(() => {
-    const supported =
-      typeof window !== "undefined" &&
-      "serviceWorker" in navigator &&
-      "PushManager" in window &&
-      "Notification" in window;
-
-    setIsSupported(supported);
-
-    if (!supported) {
-      Promise.resolve().then(() => setIsChecking(false));
-      return;
-    }
-
-    setPermission(Notification.permission);
+    if (!isSupported) return;
 
     async function checkSubscription() {
       const currentCheckId = ++checkIdRef.current;
@@ -123,13 +114,14 @@ export function usePushNotifications() {
 
     // Register the service worker and check initial status only if registration succeeded
     registerServiceWorker().then((reg) => {
+      setPermission(Notification.permission);
       if (reg) {
         checkSubscription();
       } else {
         setIsChecking(false);
       }
     });
-  }, [isAuthenticated]);
+  }, [isAuthenticated, isSupported]);
 
   const subscribe = React.useCallback(async (): Promise<boolean> => {
     if (!isSupported) {
@@ -265,8 +257,8 @@ export function usePushNotifications() {
         toast.error("Failed to register subscription on the server.");
         return false;
       }
-    } catch (err: any) {
-      if (err?.name !== "AbortError") {
+    } catch (err) {
+      if (!(err instanceof Error && err.name === "AbortError")) {
         console.error("[Push] Error subscribing to push:", err);
         toast.error("An error occurred while enabling notifications.");
       }
@@ -321,7 +313,7 @@ export function usePushNotifications() {
     isSupported,
     permission,
     isSubscribed,
-    isChecking,
+    isChecking: isSupported && isChecking,
     isLoading,
     subscribe,
     unsubscribe,

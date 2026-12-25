@@ -79,8 +79,8 @@ export async function saveSubscriptionToServer(
     });
 
     return res.ok;
-  } catch (err: any) {
-    if (err?.name === "AbortError") {
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
       console.log("[Push] Subscription save aborted.");
     } else {
       console.error("[Push] Error saving subscription to server:", err);
@@ -108,8 +108,8 @@ export async function deleteSubscriptionFromServer(
     });
 
     return res.ok;
-  } catch (err: any) {
-    if (err?.name === "AbortError") {
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
       console.log("[Push] Subscription delete aborted.");
     } else {
       console.error("[Push] Error removing subscription from server:", err);

@@ -1,7 +1,50 @@
+import { randomUUID } from "node:crypto";
 import redis, { isRedisReady } from "./redis.js";
 
 const MAX_PENDING_INVALIDATIONS = 5_000;
-const OVERFLOW_SCAN_PATTERNS = ["listing:*", "listings:*", "stats:*"];
+const OVERFLOW_SCAN_PATTERNS = ["listings:*", "stats:*"];
+
+const listingFeedKeys = new Map([8, 10, 12].map(limit => [limit, `listings:feed:p1:l${limit}:newest`]));
+
+const feedVersionKey = "listings:feed:version";
+
+export function invalidateListingFeeds() {
+    return deleteCache(feedVersionKey, ...listingFeedKeys.values());
+}
+
+// A miss gets a shared version before the database read. Deleting that version
+// invalidates every outstanding fill, even if another API process started it.
+export async function readListingFeed<T>(limit: number) {
+    const key = listingFeedKeys.get(limit);
+    if (!key || !isRedisReady() || needsPrefixFlushOnReconnect ||
+        pendingInvalidations.has(key) || pendingInvalidations.has(feedVersionKey)) return;
+
+    try {
+        const [value, version] = await redis.eval(`
+            local value = redis.call('GET', KEYS[1])
+            if value then return {value} end
+            redis.call('SET', KEYS[2], ARGV[1], 'NX', 'EX', 120)
+            return {false, redis.call('GET', KEYS[2])}
+        `, 2, key, feedVersionKey, randomUUID()) as [string] | [null, string];
+
+        if (value !== null) return { value: JSON.parse(value) as T };
+        return { fill: { key, version } };
+    } catch (error) {
+        console.error("Redis listing feed lookup failed:", error);
+    }
+}
+
+export async function fillListingFeed<T>(fill: { key: string; version: string }, data: T) {
+    if (!isRedisReady() || needsPrefixFlushOnReconnect || pendingInvalidations.has(feedVersionKey)) return;
+    try {
+        await redis.eval(`
+            if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+            return redis.call('SET', KEYS[2], ARGV[2], 'EX', 60)
+        `, 2, feedVersionKey, fill.key, fill.version, JSON.stringify(data));
+    } catch (error) {
+        console.error("Redis listing feed write failed:", error);
+    }
+}
 
 const pendingInvalidations = new Set<string>();
 let needsPrefixFlushOnReconnect = false;
@@ -92,17 +135,17 @@ export async function setCache<T>(key: string, value: T, ttl: number): Promise<v
     }
 }
 
-export async function deleteCache(key: string): Promise<void> {
+export async function deleteCache(...keys: string[]): Promise<void> {
     if (!isRedisReady()) {
-        recordPendingInvalidation(key);
+        keys.forEach(recordPendingInvalidation);
         return;
     }
 
     try {
-        await redis.del(key);
-        pendingInvalidations.delete(key);
+        await redis.del(...keys);
+        for (const key of keys) pendingInvalidations.delete(key);
     } catch (error) {
-        recordPendingInvalidation(key);
-        console.error(`Redis DELETE failed for key ${key}:`, error);
+        keys.forEach(recordPendingInvalidation);
+        console.error("Redis DELETE failed for keys:", keys, error);
     }
 }

@@ -17,25 +17,29 @@ import {
 import { cn } from "@/lib/utils";
 import { useMyListings, useDeleteListingMutation } from "@/lib/queries/listings.queries";
 
-type TabFilter = "ALL" | "ACTIVE" | "RESERVED" | "SOLD";
+import { MarketplacePagination } from "@/components/marketplace/marketplace-pagination";
 
 export default function MyListingsPage() {
   const router = useRouter();
   const { isAuthenticated, isLoading: isAuthLoading } = useAuth();
 
+  const [searchQuery, setSearchQuery] = React.useState("");
   const {
-    data: listings = [],
+    listings,
+    counts,
+    filter: activeTab,
+    changeFilter: setActiveTab,
+    paginationProps,
+    isPlaceholderData,
     isPending: isQueryPending,
     error: queryError,
-  } = useMyListings(50, !isAuthLoading && isAuthenticated);
+  } = useMyListings(!isAuthLoading && isAuthenticated, searchQuery);
 
   const deleteListingMutation = useDeleteListingMutation();
 
-  const isLoadingListings = isAuthenticated && isQueryPending;
+  const isLoadingListings = isAuthenticated && (isQueryPending || isPlaceholderData);
   const fetchError = queryError ? queryError.message : null;
 
-  const [activeTab, setActiveTab] = React.useState<TabFilter>("ALL");
-  const [searchQuery, setSearchQuery] = React.useState("");
   const [recentlyChangedId, setRecentlyChangedId] = React.useState<string | null>(null);
 
   // Highlight stamp animation when owner changes status
@@ -47,35 +51,6 @@ export default function MyListingsPage() {
   const handleDeleteListing = async (listingId: string) => {
     await deleteListingMutation.mutateAsync(listingId);
   };
-
-  // Filter listings
-  const filteredListings = React.useMemo(() => {
-    return listings.filter((item) => {
-      // Tab filter
-      if (activeTab !== "ALL" && item.status !== activeTab) {
-        return false;
-      }
-      // Search query filter
-      if (searchQuery.trim()) {
-        const query = searchQuery.toLowerCase();
-        const matchesTitle = item.title.toLowerCase().includes(query);
-        const matchesCategory = item.category?.name.toLowerCase().includes(query);
-        const matchesDesc = item.description?.toLowerCase().includes(query);
-        return matchesTitle || matchesCategory || matchesDesc;
-      }
-      return true;
-    });
-  }, [listings, activeTab, searchQuery]);
-
-  // Tab count calculations
-  const counts = React.useMemo(() => {
-    return {
-      ALL: listings.length,
-      ACTIVE: listings.filter((l) => l.status === "ACTIVE").length,
-      RESERVED: listings.filter((l) => l.status === "RESERVED").length,
-      SOLD: listings.filter((l) => l.status === "SOLD").length,
-    };
-  }, [listings]);
 
   // Loading state
   if (isAuthLoading) {
@@ -204,6 +179,7 @@ export default function MyListingsPage() {
             <input
               type="text"
               value={searchQuery}
+              maxLength={200}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search your listings..."
               className="w-full pl-9 pr-4 py-2 rounded-xl bg-white border border-charcoal-200/80 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 text-xs font-medium text-charcoal-900 outline-none transition-all placeholder:text-charcoal-400 shadow-2xs"
@@ -228,9 +204,9 @@ export default function MyListingsPage() {
             <Loader2 className="w-8 h-8 text-brand-500 animate-spin mb-3" />
             <p className="text-sm font-medium">Fetching your listings...</p>
           </div>
-        ) : filteredListings.length > 0 ? (
+        ) : listings.length > 0 ? (
           <div className="space-y-4">
-            {filteredListings.map((listing) => (
+            {listings.map((listing) => (
               <MyListingCard
                 key={listing.id}
                 listing={listing}
@@ -239,6 +215,7 @@ export default function MyListingsPage() {
                 onDelete={handleDeleteListing}
               />
             ))}
+            <MarketplacePagination {...paginationProps} />
           </div>
         ) : (
           /* Empty States */

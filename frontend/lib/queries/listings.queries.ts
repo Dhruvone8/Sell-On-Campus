@@ -1,5 +1,7 @@
 "use client";
 
+import { useEffect, useState } from "react";
+
 import {
   useQuery,
   useMutation,
@@ -8,7 +10,7 @@ import {
 } from "@tanstack/react-query";
 import { API_URL } from "@/lib/constants";
 import { ApiError, fetchApiJson } from "@/lib/query-client";
-import { queryKeys, ListingsFeedKeyParams } from "@/lib/query-keys";
+import { buildListingsQuery, queryKeys, type ListingsFeedKeyParams } from "@/lib/query-keys";
 import { useAuthStore } from "@/lib/stores/auth.store";
 import type {
   Category,
@@ -71,63 +73,15 @@ export function useRecentListings(limit = 8, initialData?: Listing[]) {
   });
 }
 
-function isSameFeedParams(a: ListingsFeedKeyParams, b: ListingsFeedKeyParams): boolean {
-  return (
-    (a.search || undefined) === (b.search || undefined) &&
-    (a.category || undefined) === (b.category || undefined) &&
-    (a.condition || undefined) === (b.condition || undefined) &&
-    (a.minPrice || undefined) === (b.minPrice || undefined) &&
-    (a.maxPrice || undefined) === (b.maxPrice || undefined) &&
-    (a.sort || "newest") === (b.sort || "newest") &&
-    (a.page ?? 1) === (b.page ?? 1) &&
-    (a.limit ?? 12) === (b.limit ?? 12)
-  );
-}
-
 export function useListingsFeed(
   params: ListingsFeedKeyParams,
   initialFeed?: { params: ListingsFeedKeyParams; data: GetListingsResponse }
 ) {
-  const limit = params.limit ?? 12;
-  const page = params.page ?? 1;
-  const sort = params.sort || "newest";
-  const normalizedParams: ListingsFeedKeyParams = {
-    search: params.search,
-    category: params.category,
-    condition: params.condition,
-    minPrice: params.minPrice,
-    maxPrice: params.maxPrice,
-    sort,
-    page,
-    limit,
-  };
-  const matchesInitial = Boolean(
-    initialFeed && isSameFeedParams(normalizedParams, initialFeed.params)
-  );
-
+  const query = buildListingsQuery(params);
   return useQuery({
-    queryKey: queryKeys.listings.feed(normalizedParams),
-    queryFn: async () => {
-      const queryParams = new URLSearchParams();
-      queryParams.set("page", String(page));
-      queryParams.set("limit", String(limit));
-      queryParams.set("sort", sort);
-
-      if (params.search) queryParams.set("search", params.search);
-      if (params.category) queryParams.set("category", params.category);
-      if (params.condition) queryParams.set("condition", params.condition);
-      if (params.minPrice && !isNaN(Number(params.minPrice))) {
-        queryParams.set("minPrice", params.minPrice);
-      }
-      if (params.maxPrice && !isNaN(Number(params.maxPrice))) {
-        queryParams.set("maxPrice", params.maxPrice);
-      }
-
-      return fetchApiJson<GetListingsResponse>(
-        `${API_URL}/api/listings?${queryParams.toString()}`
-      );
-    },
-    initialData: matchesInitial ? initialFeed?.data : undefined,
+    queryKey: queryKeys.listings.feed(query),
+    queryFn: () => fetchApiJson<GetListingsResponse>(`${API_URL}/api/listings?${query}`),
+    initialData: initialFeed && buildListingsQuery(initialFeed.params) === query ? initialFeed.data : undefined,
     placeholderData: keepPreviousData,
     retry: retryOnColdStart,
     retryDelay: retryDelayBackoff,
@@ -178,18 +132,68 @@ export function useRelatedListings(categoryName: string | undefined, currentList
   });
 }
 
-export function useMyListings(limit = 50, enabled = true) {
-  return useQuery({
-    queryKey: queryKeys.listings.mine(limit),
-    queryFn: async () => {
-      const data = await fetchApiJson<{ listings?: Listing[] }>(
-        `${API_URL}/api/listings/me?limit=${limit}`
-      );
-      return Array.isArray(data.listings) ? data.listings : [];
+type SellerFilter = "ALL" | ListingStatus;
+type SellerPage = GetListingsResponse & { counts: Record<SellerFilter, number> };
+
+export function useMyListings(enabled: boolean, searchQuery = "") {
+  const [page, setPage] = useState(1);
+  const [filter, setFilter] = useState<SellerFilter>("ALL");
+  const [search, setSearch] = useState("");
+
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (trimmed === search) return;
+    const timer = setTimeout(() => {
+      setSearch(trimmed);
+      setPage(1);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchQuery, search]);
+
+  const query = useQuery({
+    queryKey: queryKeys.listings.mine(page, filter, search),
+    queryFn: ({ signal }) => {
+      const params = new URLSearchParams({ page: String(page), limit: "50" });
+      if (filter !== "ALL") params.set("status", filter);
+      if (search) params.set("search", search);
+      return fetchApiJson<SellerPage>(`${API_URL}/api/listings/me?${params}`, { signal });
     },
     enabled,
+    placeholderData: keepPreviousData,
   });
+
+  const { listings = [], counts = { ALL: 0, ACTIVE: 0, RESERVED: 0, SOLD: 0 }, pagination } = query.data ?? {};
+  return {
+    ...query,
+    listings,
+    counts,
+    filter,
+    changeFilter: (value: SellerFilter) => {
+      setFilter(value);
+      setPage(1);
+    },
+    paginationProps: {
+      currentPage: pagination?.page ?? 1,
+      totalPages: pagination?.totalPages ?? 0,
+      totalItems: pagination?.total ?? 0,
+      currentCount: listings.length,
+      isLoading: query.isFetching,
+      onPageChange: (next: number) => {
+        setPage(next);
+        window.scrollTo({ top: 0 });
+      },
+    },
+  };
 }
+
+function withListingStatus(data: SellerPage | undefined, id: string, status: ListingStatus) {
+  if (!data) return data;
+  return {
+    ...data,
+    listings: data.listings.map((item) => item.id === id ? { ...item, status } : item),
+  };
+}
+
 
 export function useUpdateListingStatusMutation() {
   const queryClient = useQueryClient();
@@ -220,11 +224,11 @@ export function useUpdateListingStatusMutation() {
       )?.status;
 
       const previousMineStatuses = new Map<readonly unknown[], Listing["status"]>();
-      const previousMineQueries = queryClient.getQueriesData<Listing[]>({
+      const previousMineQueries = queryClient.getQueriesData<SellerPage>({
         queryKey: queryKeys.listings.mineAll(),
       });
       for (const [key, data] of previousMineQueries) {
-        const match = data?.find((item) => item.id === listingId);
+        const match = data?.listings.find((item) => item.id === listingId);
         if (match) {
           previousMineStatuses.set(key, match.status);
         }
@@ -235,12 +239,9 @@ export function useUpdateListingStatusMutation() {
         (old) => (old ? { ...old, status } : old)
       );
 
-      queryClient.setQueriesData<Listing[]>(
+      queryClient.setQueriesData<SellerPage>(
         { queryKey: queryKeys.listings.mineAll() },
-        (old) =>
-          old?.map((item) =>
-            item.id === listingId ? { ...item, status } : item
-          )
+        (old) => withListingStatus(old, listingId, status)
       );
 
       return { sessionGen, previousDetailStatus, previousMineStatuses };
@@ -257,11 +258,7 @@ export function useUpdateListingStatusMutation() {
         );
       }
       context.previousMineStatuses.forEach((prevStatus, key) => {
-        queryClient.setQueryData<Listing[]>(key, (old) =>
-          old?.map((item) =>
-            item.id === listingId ? { ...item, status: prevStatus } : item
-          )
-        );
+        queryClient.setQueryData<SellerPage>(key, (old) => withListingStatus(old, listingId, prevStatus));
       });
     },
     onSettled: (_data, _err, { listingId }, context) => {
@@ -294,10 +291,6 @@ export function useDeleteListingMutation() {
       if (useAuthStore.getState().sessionGeneration !== context?.sessionGen) {
         return;
       }
-      queryClient.setQueriesData<Listing[]>(
-        { queryKey: queryKeys.listings.mineAll() },
-        (old) => old?.filter((item) => item.id !== listingId)
-      );
       queryClient.removeQueries({ queryKey: queryKeys.listings.detail(listingId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.listings.mineAll() });
       queryClient.invalidateQueries({ queryKey: queryKeys.listings.feeds() });

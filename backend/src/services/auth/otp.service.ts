@@ -88,15 +88,15 @@ export async function verifyOtpCode(email: string, otp: string, purpose: "REGIST
     }
 
     // Atomically mark verified once so concurrent valid requests cannot both redeem the same OTP
+    const verifiedAt = new Date();
     const updated = await prisma.verification.updateMany({
         where: {
             id: otpRecord.id,
             verifiedAt: null,
+            expiresAt: { gt: verifiedAt },
         },
-        data: {
-            verifiedAt: new Date(),
-        },
+        data: { verifiedAt },
     });
 
-    return updated.count === 1;
+    return updated.count === 1 ? otpRecord.id : false;
 }

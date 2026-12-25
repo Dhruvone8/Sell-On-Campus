@@ -8,6 +8,7 @@ import { API_URL } from "./constants";
 import { queryKeys } from "./query-keys";
 import { useAuthStore } from "./stores/auth.store";
 import { useInboxStore } from "./stores/inbox.store";
+import { useNotificationsStore } from "./stores/notifications.store";
 import { deleteSubscriptionFromServer } from "./push";
 import { installAuthFetch, isSessionExpiredResponse, SESSION_EXPIRED_EVENT } from "./auth-fetch";
 
@@ -107,48 +108,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           const userData = await userRes.json();
           const currentUser: UserProfile = userData.user;
 
-          let totalUnreadMessages = 0;
-          let totalUnreadNotifications = 0;
-
-          try {
-            const [convRes, notifRes] = await Promise.all([
-              fetch(`${API_URL}/api/conversations?limit=20`, {
-                method: "GET",
-                credentials: "include",
-              }).catch(() => null),
-              fetch(`${API_URL}/api/notifications?limit=30`, {
-                method: "GET",
-                credentials: "include",
-              }).catch(() => null),
-            ]);
-
-            if (convRes && convRes.ok) {
-              const data = await convRes.json();
-              if (Array.isArray(data.conversations)) {
-                totalUnreadMessages = data.conversations.reduce(
-                  (acc: number, conv: { unreadCount?: number }) => acc + (conv.unreadCount || 0),
-                  0
-                );
-              }
-            }
-
-            if (notifRes && notifRes.ok) {
-              const notifData = await notifRes.json();
-              if (Array.isArray(notifData.notifications)) {
-                totalUnreadNotifications = notifData.notifications.filter(
-                  (n: { isRead: boolean }) => !n.isRead
-                ).length;
-              }
-            }
-          } catch {
-            // Non-blocking parallel counts error
-          }
-
           return {
             status: "authed" as const,
             user: currentUser,
-            unreadMessages: totalUnreadMessages,
-            unreadNotifications: totalUnreadNotifications,
+            unreadMessages: userData.unreadMessages ?? 0,
+            unreadNotifications: userData.unreadNotifications ?? 0,
           };
         }
 
@@ -167,13 +131,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   /** Clear user-scoped state after the server has confirmed the session is over. */
   const markLoggedOut = React.useCallback(() => {
+    bumpSessionGeneration();
+    useNotificationsStore.getState().reset();
     setIsAuthenticated(false);
     setUser(null);
     setUnreadMessagesCount(0);
     setUnreadNotificationsCount(0);
     queryClient.removeQueries({ queryKey: queryKeys.users.all });
     queryClient.removeQueries({ queryKey: queryKeys.listings.mineAll() });
-  }, [setUnreadMessagesCount, setUnreadNotificationsCount, queryClient]);
+  }, [bumpSessionGeneration, setUnreadMessagesCount, setUnreadNotificationsCount, queryClient]);
 
   /** Re-validates the session and syncs state. Inconclusive results never change auth state. */
   const syncAuth = React.useCallback(async (): Promise<AuthCheckStatus> => {
@@ -260,6 +226,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUnreadNotificationsCount(0);
       resetAuth();
       resetInbox();
+      useNotificationsStore.getState().reset();
       void queryClient.cancelQueries();
       queryClient.clear();
       router.push("/login");

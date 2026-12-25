@@ -4,7 +4,7 @@ import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { useAuthStore } from "@/lib/stores/auth.store";
-import { useInboxStore } from "@/lib/stores/inbox.store";
+import { mergeConversationPage, useInboxStore } from "@/lib/stores/inbox.store";
 import { useSocket } from "@/lib/socket-context";
 import {
   ConversationItemData,
@@ -14,16 +14,19 @@ import {
   MessagePanel,
   MessageData,
 } from "@/components/conversations/message-panel";
+import toast from "react-hot-toast";
 import { Loader2, LogIn } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { API_URL } from "@/lib/constants";
+import { fetchApiJson } from "@/lib/query-client";
 
 function ConversationsContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const deepLinkedConversationId = searchParams.get("conversationId") || searchParams.get("id");
 
-  const { isAuthenticated, isLoading: isAuthLoading } = useAuth();
+  const { user, isAuthenticated, isLoading: isAuthLoading } = useAuth();
+  const currentUserId = user?.id ?? null;
   const { isConnected, subscribe, send } = useSocket();
 
   // ── Store selectors ──────────────────────────────────────────────────────
@@ -42,7 +45,7 @@ function ConversationsContent() {
   // ── Store actions ─────────────────────────────────────────────────────────
   const setConversations          = useInboxStore((s) => s.setConversations);
   const setIsLoadingConversations = useInboxStore((s) => s.setIsLoadingConversations);
-  const updateConversationUnread  = useInboxStore((s) => s.updateConversationUnread);
+  const confirmRead = useInboxStore((s) => s.confirmRead);
   const upsertConversation        = useInboxStore((s) => s.upsertConversation);
   const updateListingStatus       = useInboxStore((s) => s.updateListingStatus);
   const setSelectedConversationId = useInboxStore((s) => s.setSelectedConversationId);
@@ -62,31 +65,19 @@ function ConversationsContent() {
   const resetActiveChat           = useInboxStore((s) => s.resetActiveChat);
   const setUnreadMessagesCount    = useInboxStore((s) => s.setUnreadMessagesCount);
 
-  // currentUserId is fetched from /api/users/me and kept in local state — it's a
-  // derived value of the auth session, not inbox data.
-  const [currentUserId, setCurrentUserId] = React.useState<string | null>(null);
-
   // ── Local-only UI state (not shared, stays local) ────────────────────────
   const [error, setError] = React.useState<string | null>(null);
+  const [nextChatCursor, setNextChatCursor] = React.useState<string | null>(null);
+  const [olderChats, setOlderChats] = React.useState<"idle" | "loading" | "failed">("idle");
   const [submissionError, setSubmissionError] = React.useState<string | null>(null);
   const [typingConversations, setTypingConversations] = React.useState<Record<string, boolean>>({});
   const typingTimersRef = React.useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
-  // Keep a ref so WebSocket handlers and fetcher can read the live list and deepLinkedId without stale closures
-  const conversationsRef = React.useRef<ConversationItemData[]>(conversations);
-  React.useEffect(() => {
-    conversationsRef.current = conversations;
-  }, [conversations]);
-
+  const loadedChat = React.useRef<string | null>(null);
   const deepLinkedConversationIdRef = React.useRef(deepLinkedConversationId);
   React.useEffect(() => {
     deepLinkedConversationIdRef.current = deepLinkedConversationId;
   }, [deepLinkedConversationId]);
-
-  const currentUserIdRef = React.useRef<string | null>(currentUserId);
-  React.useEffect(() => {
-    currentUserIdRef.current = currentUserId;
-  }, [currentUserId]);
 
   const clearPeerTyping = React.useCallback((conversationId: string) => {
     const existingTimer = typingTimersRef.current.get(conversationId);
@@ -144,50 +135,29 @@ function ConversationsContent() {
   const navigationEpochRef = React.useRef(0);
   const prevDeepLinkedIdRef = React.useRef(deepLinkedConversationId);
 
-  // 1. Fetch current user profile to determine currentUserId
-  React.useEffect(() => {
-    let isMounted = true;
-
-    async function fetchMe() {
-      await Promise.resolve();
-      if (!isMounted || !isAuthenticated) return;
-
-      try {
-        const res = await fetch(`${API_URL}/api/users/me`, {
-          credentials: "include",
-        });
-        if (res.ok && isMounted) {
-          const data = await res.json();
-          if (data.user?.id) {
-            setCurrentUserId(data.user.id);
-          }
-        }
-      } catch {
-        // Non-critical: bubble alignment falls back to comparing with otherUser.id
-      }
-    }
-
-    if (!isAuthLoading && isAuthenticated) {
-      fetchMe();
-    }
-
-    return () => {
-      isMounted = false;
-    };
-  }, [isAuthLoading, isAuthenticated]);
-
-  // 2. Fetch conversations list
-  const fetchConversations = React.useCallback(async (targetIdOverride?: string) => {
+  // Fetch the conversations list.
+  const fetchConversations = React.useCallback(async (request: "initial" | "refresh" | { cursor: string }) => {
     // Capture session generation BEFORE the first await.
     // If logout fires while we're waiting, the generation will have incremented
     // and every post-await guard below will bail out before writing stale data.
     const gen = useAuthStore.getState().sessionGeneration;
     const navEpoch = navigationEpochRef.current;
+    const before = useInboxStore.getState();
+    const loadingOlder = typeof request === "object";
+    const params = new URLSearchParams({ limit: "50" });
+    if (loadingOlder) {
+      params.set("cursor", request.cursor);
+      setOlderChats("loading");
+    }
 
     try {
-      setError(null);
+      if (request === "initial") {
+        setError(null);
+        setNextChatCursor(null);
+        setOlderChats("idle");
+      }
 
-      const res = await fetch(`${API_URL}/api/conversations?limit=50`, {
+      const res = await fetch(`${API_URL}/api/conversations?${params}`, {
         method: "GET",
         credentials: "include",
       });
@@ -197,8 +167,7 @@ function ConversationsContent() {
 
       if (!res.ok) {
         if (res.status === 401) {
-          setError("You must be logged in to access messages.");
-          return;
+          throw new Error("You must be logged in to access messages.");
         }
         throw new Error("Failed to load conversations");
       }
@@ -214,47 +183,29 @@ function ConversationsContent() {
           )
         : [];
 
-      // Determine which conversation is or will be active without stale closure
-      const currentSelectedId = useInboxStore.getState().selectedConversationId;
-      const targetParamId = targetIdOverride ?? deepLinkedConversationIdRef.current;
+      const { selectedConversationId: currentSelectedId, conversations: current, unreadMessagesCount } = useInboxStore.getState();
+      if (request !== "refresh") {
+        setNextChatCursor(data.pagination?.hasMore ? data.pagination.nextCursor : null);
+      }
+      if (!loadingOlder && typeof data.totalUnread === "number" && unreadMessagesCount === before.unreadMessagesCount) {
+        setUnreadMessagesCount(data.totalUnread);
+      }
+      setConversations(mergeConversationPage(current, list, before.conversations, loadingOlder ? "older" : request));
+      if (loadingOlder) setOlderChats("idle");
+      if (request !== "initial") return;
+
+      const targetParamId = deepLinkedConversationIdRef.current;
       const hasNavigationChanged = () =>
         navigationEpochRef.current !== navEpoch ||
-        (targetIdOverride === undefined && deepLinkedConversationIdRef.current !== targetParamId);
+        deepLinkedConversationIdRef.current !== targetParamId;
       const isTargetStillActive = () =>
         Boolean(targetParamId) &&
-        (targetIdOverride !== undefined || deepLinkedConversationIdRef.current === targetParamId) &&
+        deepLinkedConversationIdRef.current === targetParamId &&
         useInboxStore.getState().selectedConversationId === targetParamId;
-
-      let targetSelectedId: string | null = null;
-      if (targetParamId) {
-        targetSelectedId = targetParamId;
-      } else if (list.length > 0 && typeof window !== "undefined" && window.innerWidth >= 768) {
-        targetSelectedId =
-          currentSelectedId && list.some((c) => c.id === currentSelectedId)
-            ? currentSelectedId
-            : list[0].id;
-      } else if (currentSelectedId && list.some((c) => c.id === currentSelectedId)) {
-        targetSelectedId = currentSelectedId;
-      }
-
-      // Immediately sync global unread count: active conversation unread is treated as 0
-      const totalUnread = list.reduce(
-        (acc: number, c: ConversationItemData) =>
-          acc + (c.id === targetSelectedId ? 0 : c.unreadCount || 0),
-        0
-      );
-      setUnreadMessagesCount(totalUnread);
-
-      // In the local list, clear unreadCount for the actively opened conversation
-      const sanitizedList = targetSelectedId
-        ? list.map((c) => (c.id === targetSelectedId ? { ...c, unreadCount: 0 } : c))
-        : list;
-
-      setConversations(sanitizedList);
 
       // Handle deep linked conversation
       if (targetParamId) {
-        const inList = sanitizedList.find((c) => c.id === targetParamId);
+        const inList = list.find((c) => c.id === targetParamId);
         if (inList) {
           if (isTargetStillActive()) {
             setSelectedConversationId(targetParamId);
@@ -284,11 +235,7 @@ function ConversationsContent() {
                 const stillActive = isTargetStillActive();
 
                 if (singleData.conversation.lastMessage) {
-                  upsertConversation(
-                    stillActive
-                      ? { ...singleData.conversation, unreadCount: 0 }
-                      : singleData.conversation
-                  );
+                  upsertConversation(singleData.conversation);
                   if (stillActive) {
                     setCurrentPendingConversation(null);
                   }
@@ -303,8 +250,8 @@ function ConversationsContent() {
               }
             } else if (isTargetStillActive()) {
               setSelectedConversationId(
-                sanitizedList.length > 0 && typeof window !== "undefined" && window.innerWidth >= 768
-                  ? sanitizedList[0].id
+                list.length > 0 && typeof window !== "undefined" && window.innerWidth >= 768
+                  ? list[0].id
                   : null
               );
               setCurrentPendingConversation(null);
@@ -313,8 +260,8 @@ function ConversationsContent() {
             if (useAuthStore.getState().sessionGeneration !== gen) return;
             if (isTargetStillActive()) {
               setSelectedConversationId(
-                sanitizedList.length > 0 && typeof window !== "undefined" && window.innerWidth >= 768
-                  ? sanitizedList[0].id
+                list.length > 0 && typeof window !== "undefined" && window.innerWidth >= 768
+                  ? list[0].id
                   : null
               );
               setCurrentPendingConversation(null);
@@ -322,11 +269,11 @@ function ConversationsContent() {
           }
         }
       } else if (!hasNavigationChanged()) {
-        if (sanitizedList.length > 0 && typeof window !== "undefined" && window.innerWidth >= 768) {
+        if (list.length > 0 && typeof window !== "undefined" && window.innerWidth >= 768) {
           setSelectedConversationId(
-            currentSelectedId && sanitizedList.some((c) => c.id === currentSelectedId)
+            currentSelectedId && list.some((c) => c.id === currentSelectedId)
               ? currentSelectedId
-              : sanitizedList[0].id
+              : list[0].id
           );
           setCurrentPendingConversation(null);
         } else if (typeof window !== "undefined" && window.innerWidth < 768 && !currentSelectedId) {
@@ -336,10 +283,18 @@ function ConversationsContent() {
       }
     } catch (err: unknown) {
       if (useAuthStore.getState().sessionGeneration !== gen) return;
+      if (loadingOlder) {
+        setOlderChats("failed");
+        return;
+      }
+      if (request === "refresh") {
+        console.warn("Could not refresh the inbox", err);
+        return;
+      }
       const errMsg = err instanceof Error ? err.message : "Error loading chats";
       setError(errMsg);
     } finally {
-      if (useAuthStore.getState().sessionGeneration === gen) {
+      if (request === "initial" && useAuthStore.getState().sessionGeneration === gen) {
         setIsLoadingConversations(false);
       }
     }
@@ -362,7 +317,7 @@ function ConversationsContent() {
       if (!isAuthLoading) {
         if (isAuthenticated) {
           setIsLoadingConversations(true);
-          await fetchConversations();
+          await fetchConversations("initial");
         } else {
           setIsLoadingConversations(false);
         }
@@ -375,6 +330,15 @@ function ConversationsContent() {
       isMounted = false;
     };
   }, [isAuthLoading, isAuthenticated, fetchConversations, setIsLoadingConversations]);
+
+  const connectedBefore = React.useRef(false);
+  React.useEffect(() => {
+    if (!isAuthenticated) connectedBefore.current = false;
+    else if (isConnected) {
+      if (connectedBefore.current) void fetchConversations("refresh");
+      connectedBefore.current = true;
+    }
+  }, [isAuthenticated, isConnected, fetchConversations]);
 
   // 2b. Synchronize active selection when URL deep link changes (one-way: URL -> store)
   React.useEffect(() => {
@@ -401,32 +365,7 @@ function ConversationsContent() {
     }
   }, [deepLinkedConversationId, setSelectedConversationId, setCurrentPendingConversation]);
 
-  // 3. Mark conversation read
-  const markAsRead = React.useCallback(
-    async (conversationId: string, lastSequence: number) => {
-      // Find how many unread messages this conversation currently has and deduct from global state
-      const target = conversationsRef.current.find((c) => c.id === conversationId);
-      const unreadToDeduct = target?.unreadCount || 0;
-      if (unreadToDeduct > 0) {
-        setUnreadMessagesCount((count) => Math.max(0, count - unreadToDeduct));
-      }
-      updateConversationUnread(conversationId, 0);
-
-      try {
-        await fetch(`${API_URL}/api/conversations/${conversationId}/read`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          credentials: "include",
-          body: JSON.stringify({ lastReadSequence: lastSequence }),
-        });
-      } catch {
-        // Read receipt failure shouldn't disrupt messaging
-      }
-    },
-    [setUnreadMessagesCount, updateConversationUnread]
-  );
-
-  // 4. Fetch messages for active conversation
+  // Load the conversation before acknowledging any of its messages.
   React.useEffect(() => {
     let isMounted = true;
 
@@ -460,12 +399,17 @@ function ConversationsContent() {
         }
 
         const data = await res.json();
-        const loadedMessages: MessageData[] = Array.isArray(data.messages)
-          ? data.messages
-          : [];
+        if (!Array.isArray(data.messages)) throw new Error("Failed to load messages");
+        const loadedMessages: MessageData[] = data.messages;
 
-        if (isMounted) {
-          setMessages(loadedMessages);
+        if (isMounted && useInboxStore.getState().selectedConversationId === selectedConversationId) {
+          // Keep live messages that arrived after the server took its snapshot.
+          const lastSequence = loadedMessages.at(-1)?.sequence ?? 0;
+          const arrived = useInboxStore.getState().messages.filter(
+            m => m.conversationId === selectedConversationId && m.sequence > lastSequence
+          );
+          setMessages([...loadedMessages, ...arrived]);
+          loadedChat.current = selectedConversationId;
           setMessagesPagination(
             typeof data.pagination?.nextCursor === "number"
               ? data.pagination.nextCursor
@@ -479,14 +423,6 @@ function ConversationsContent() {
           }
           if (typeof data.userLastReadSequence === "number") {
             setInitialUserLastReadSequence(data.userLastReadSequence);
-          }
-
-          // Mark conversation as read with highest sequence
-          if (loadedMessages.length > 0) {
-            const highestSeq = Math.max(
-              ...loadedMessages.map((m) => m.sequence || 0)
-            );
-            markAsRead(selectedConversationId, highestSeq);
           }
         }
       } catch (err: unknown) {
@@ -506,10 +442,10 @@ function ConversationsContent() {
 
     return () => {
       isMounted = false;
+      loadedChat.current = null;
     };
   }, [
     selectedConversationId,
-    markAsRead,
     resetActiveChat,
     setMessages,
     setMessagesPagination,
@@ -525,48 +461,33 @@ function ConversationsContent() {
       const newMsg = raw as MessageData & { conversationId: string };
       if (!newMsg || !newMsg.conversationId) return;
 
-      if (newMsg.senderId !== currentUserIdRef.current) {
+      if (newMsg.senderId !== currentUserId) {
         clearPeerTyping(newMsg.conversationId);
       }
 
-      const isViewing = newMsg.conversationId === selectedConversationId;
-
-      // 1. If currently viewing this conversation, append live message
-      if (isViewing) {
-        appendMessage(newMsg);
-        // Automatically mark as read
-        if (newMsg.sequence) {
-          markAsRead(newMsg.conversationId, newMsg.sequence);
-        }
-      } else {
-        // Increment global navbar unread badge
-        setUnreadMessagesCount((prev) => prev + 1);
-      }
-
-      // Check if conversation exists using ref (outside any state updater)
-      const existing = conversationsRef.current.find((c) => c.id === newMsg.conversationId);
-      if (!existing) {
-        fetchConversations();
+      const inbox = useInboxStore.getState();
+      const item = inbox.conversations.find(c => c.id === newMsg.conversationId);
+      if (newMsg.conversationId === inbox.selectedConversationId) appendMessage(newMsg);
+      if (item?.lastMessage && item.lastMessage.sequence >= newMsg.sequence) return;
+      setUnreadMessagesCount((prev) => prev + 1);
+      if (!item) {
+        void fetchConversations("refresh");
         return;
       }
 
-      // 2. Update conversation snippet, unread count, and bump to top of sidebar
-      const item = conversationsRef.current.find((c) => c.id === newMsg.conversationId);
-      if (item) {
-        const updatedItem: ConversationItemData = {
-          ...item,
-          unreadCount: isViewing ? 0 : (item.unreadCount || 0) + 1,
-          lastMessage: {
-            id: newMsg.id,
-            content: newMsg.content,
-            imageUrl: newMsg.imageUrl ?? null,
-            senderId: newMsg.senderId,
-            sequence: newMsg.sequence,
-            createdAt: newMsg.createdAt,
-          },
-        };
-        upsertConversation(updatedItem);
-      }
+      upsertConversation({
+        ...item,
+        unreadCount: item.unreadCount + 1,
+        lastMessage: {
+          id: newMsg.id,
+          content: newMsg.content,
+          imageUrl: newMsg.imageUrl ?? null,
+          senderId: newMsg.senderId,
+          sequence: newMsg.sequence,
+          version: newMsg.version,
+          createdAt: newMsg.createdAt,
+        },
+      });
     });
 
     const unsubEditedMessage = subscribe("message:edited", (raw: unknown) => {
@@ -589,21 +510,19 @@ function ConversationsContent() {
       if (data.conversationId === selectedConversationId) {
         setPeerLastReadSequence(data.lastReadSequence);
       }
-
-      updateConversationUnread(data.conversationId, 0);
     });
 
     const unsubTypingStart = subscribe("typing:start", (raw: unknown) => {
       const data = raw as { conversationId?: string; userId?: string };
       if (!data?.conversationId) return;
-      if (currentUserIdRef.current && data.userId === currentUserIdRef.current) return;
+      if (currentUserId && data.userId === currentUserId) return;
       markPeerTyping(data.conversationId);
     });
 
     const unsubTypingStop = subscribe("typing:stop", (raw: unknown) => {
       const data = raw as { conversationId?: string; userId?: string };
       if (!data?.conversationId) return;
-      if (currentUserIdRef.current && data.userId === currentUserIdRef.current) return;
+      if (currentUserId && data.userId === currentUserId) return;
       clearPeerTyping(data.conversationId);
     });
 
@@ -622,16 +541,15 @@ function ConversationsContent() {
       unsubListingStatus();
     };
   }, [
+    currentUserId,
     selectedConversationId,
     subscribe,
-    markAsRead,
     fetchConversations,
     setUnreadMessagesCount,
     appendMessage,
     updateMessage,
     updateConversationLastMessage,
     upsertConversation,
-    updateConversationUnread,
     updateListingStatus,
     setPeerLastReadSequence,
     markPeerTyping,
@@ -704,7 +622,7 @@ function ConversationsContent() {
 
       // Update lastMessage and bump conversation to top of list
       const item =
-        conversations.find((c) => c.id === targetConversationId) ||
+        useInboxStore.getState().conversations.find((c) => c.id === targetConversationId) ||
         (currentPendingConversation?.id === targetConversationId
           ? currentPendingConversation
           : null);
@@ -717,6 +635,7 @@ function ConversationsContent() {
             imageUrl: newMsg.imageUrl ?? null,
             senderId: newMsg.senderId,
             sequence: newMsg.sequence,
+            version: newMsg.version,
             createdAt: newMsg.createdAt,
           },
         };
@@ -876,6 +795,34 @@ function ConversationsContent() {
     return null;
   }, [conversations, selectedConversationId, currentPendingConversation]);
 
+  const unread = activeConversation?.unreadCount ?? 0;
+  const lastSequence = messages.at(-1)?.sequence ?? 0;
+
+  React.useEffect(() => {
+    if (!selectedConversationId || !unread || !lastSequence || isLoadingMessages || isLoadingConversations ||
+        loadedChat.current !== selectedConversationId) return;
+
+    const gen = useAuthStore.getState().sessionGeneration;
+    const id = selectedConversationId;
+    async function acknowledge() {
+      try {
+        await fetchApiJson(`${API_URL}/api/conversations/${id}/read`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ lastReadSequence: lastSequence }),
+        });
+        if (gen === useAuthStore.getState().sessionGeneration) confirmRead(id, lastSequence);
+      } catch {
+        const chat = useInboxStore.getState().conversations.find(c => c.id === id);
+        if (gen === useAuthStore.getState().sessionGeneration && chat?.unreadCount &&
+            chat.lastMessage?.sequence === lastSequence) {
+          toast.error("Couldn’t mark messages as read. Reopen the chat to retry.");
+        }
+      }
+    }
+    void acknowledge();
+  }, [selectedConversationId, unread, lastSequence, isLoadingMessages, isLoadingConversations, confirmRead]);
+
   // Auth loading gate
   if (isAuthLoading) {
     return (
@@ -931,13 +878,6 @@ function ConversationsContent() {
             selectedId={selectedConversationId}
             typingConversations={typingConversations}
             onSelect={(id) => {
-              // Immediately clear unread badge for the clicked conversation
-              const target = conversations.find((c) => c.id === id);
-              const unreadToDeduct = target?.unreadCount || 0;
-              if (unreadToDeduct > 0) {
-                setUnreadMessagesCount((count) => Math.max(0, count - unreadToDeduct));
-              }
-              updateConversationUnread(id, 0);
               const isQueryFreeInboxList =
                 !deepLinkedConversationId && searchParams.toString() === "";
               navigationEpochRef.current += 1;
@@ -951,6 +891,9 @@ function ConversationsContent() {
               }
             }}
             isLoading={isLoadingConversations}
+            onLoadMore={nextChatCursor ? () => void fetchConversations({ cursor: nextChatCursor }) : undefined}
+            isLoadingMore={olderChats === "loading"}
+            loadMoreFailed={olderChats === "failed"}
           />
         </div>
 

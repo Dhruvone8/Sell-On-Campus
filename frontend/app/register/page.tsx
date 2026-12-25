@@ -21,6 +21,7 @@ export default function RegisterPage() {
   const [step, setStep] = React.useState<Step>("EMAIL");
   const [email, setEmail] = React.useState("");
   const [otp, setOtp] = React.useState("");
+  const [registrationToken, setRegistrationToken] = React.useState("");
   const [name, setName] = React.useState("");
   const [password, setPassword] = React.useState("");
   const [confirmPassword, setConfirmPassword] = React.useState("");
@@ -89,7 +90,13 @@ export default function RegisterPage() {
         return;
       }
 
-      toast.success("Email verified! Create your password to finish.");
+      if (!data.registrationToken) {
+        toast.error("Verification could not be completed. Request a new code.");
+        return;
+      }
+      setRegistrationToken(data.registrationToken);
+      setOtp("");
+      toast.success("Email verified! Finish registration within 10 minutes.");
       setStep("PROFILE");
     } catch {
       toast.error("Unable to connect to server. Please try again.");
@@ -152,16 +159,24 @@ export default function RegisterPage() {
           name: name.trim(),
           email: email.trim().toLowerCase(),
           password,
+          registrationToken,
         }),
       });
 
       const data = await response.json();
 
       if (!response.ok) {
+        if (data.code === "INVALID_REGISTRATION_TOKEN") {
+          setRegistrationToken("");
+          setPassword("");
+          setConfirmPassword("");
+          setStep("EMAIL");
+        }
         toast.error(data.message || "Registration failed.");
         return;
       }
 
+      setRegistrationToken("");
       toast.success("Account created! Redirecting to marketplace...");
       await checkAuth();
 
@@ -301,7 +316,7 @@ export default function RegisterPage() {
               variant="primary"
               size="lg"
               loading={loading}
-              disabled={otp.length !== 6}
+              disabled={resending || otp.length !== 6}
               className="w-full"
             >
               Verify Code
@@ -310,6 +325,7 @@ export default function RegisterPage() {
             <div className="flex items-center justify-between text-xs pt-1">
               <button
                 type="button"
+                disabled={loading || resending}
                 onClick={() => {
                   setStep("EMAIL");
                   setOtp("");
@@ -323,7 +339,7 @@ export default function RegisterPage() {
               <button
                 type="button"
                 onClick={handleResendOtp}
-                disabled={resending}
+                disabled={loading || resending}
                 className="font-bold text-brand-500 hover:text-brand-600 transition-colors disabled:opacity-50"
               >
                 {resending ? "Resending..." : "Resend code"}

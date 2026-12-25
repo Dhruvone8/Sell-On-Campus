@@ -41,6 +41,7 @@ export const registerSchema = z.object({
         .max(50, "Name must be at most 50 characters long"),
     email: collegeEmailSchema,
     password: passwordSchema,
+    registrationToken: z.string().trim().min(1).max(2048),
 });
 
 export const loginSchema = z.object({

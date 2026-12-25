@@ -14,94 +14,63 @@ export function PushOnboardingModal() {
   const selectedConversationId = useInboxStore((s) => s.selectedConversationId);
   const {
     isSupported,
+    isChecking,
     permission,
     isSubscribed,
     isLoading: pushLoading,
     subscribe,
   } = usePushNotifications();
 
-  const [isVisible, setIsVisible] = React.useState(false);
-  const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // Check if deep-linked via email CTA (?action=enable-push)
   const isEmailAction = searchParams?.get("action") === "enable-push";
-  // Hide floating modal when a 1-on-1 chat is open (the inline chat nudge handles it)
-  const isChatOpen = Boolean(pathname?.startsWith("/conversations") && selectedConversationId);
+  const isChatOpen = pathname.startsWith("/conversations") && selectedConversationId;
+  const isAuthPage = ["/login", "/register", "/forgot-password", "/reset-password"].includes(pathname);
+
+  if (authLoading || !isAuthenticated || !isSupported || isChecking || isSubscribed ||
+      permission === "denied" || isChatOpen || isAuthPage) {
+    return null;
+  }
+
+  return (
+    <PushPrompt
+      key={isEmailAction ? "email" : "normal"}
+      isEmailAction={isEmailAction}
+      pushLoading={pushLoading}
+      subscribe={subscribe}
+    />
+  );
+}
+
+function PushPrompt({ isEmailAction, pushLoading, subscribe }: {
+  isEmailAction: boolean;
+  pushLoading: boolean;
+  subscribe: () => Promise<boolean>;
+}) {
+  const [isVisible, setIsVisible] = React.useState(false);
 
   React.useEffect(() => {
-    // Clear any existing timer on effect run
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
+    try {
+      if (!isEmailAction && sessionStorage.getItem("soc_push_onboarding_dismissed")) return;
+    } catch {
+      // Dismissal still works for this visit when storage is blocked.
     }
-
-    // Don't show during auth loading, on auth screens, or if push unsupported
-    if (authLoading || !isAuthenticated || !isSupported) {
-      setIsVisible(false);
-      return;
-    }
-
-    // Don't prompt on dedicated auth pages
-    if (
-      pathname === "/login" ||
-      pathname === "/register" ||
-      pathname === "/forgot-password" ||
-      pathname === "/reset-password"
-    ) {
-      setIsVisible(false);
-      return;
-    }
-
-    // Already active, blocked in browser, or currently inside an open chat
-    if (isSubscribed || permission === "denied" || isChatOpen) {
-      setIsVisible(false);
-      return;
-    }
-
-    // Check session dismissal
-    const dismissed = sessionStorage.getItem("soc_push_onboarding_dismissed");
-    if (dismissed && !isEmailAction) {
-      setIsVisible(false);
-      return;
-    }
-
-    // Small delay for clean entrance after page load
-    timerRef.current = setTimeout(() => {
-      setIsVisible(true);
-      timerRef.current = null;
-    }, isEmailAction ? 300 : 1500);
-
-    return () => {
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
-    };
-  }, [authLoading, isAuthenticated, isSupported, isSubscribed, permission, pathname, isEmailAction, isChatOpen]);
+    const timer = setTimeout(() => setIsVisible(true), isEmailAction ? 300 : 1500);
+    return () => clearTimeout(timer);
+  }, [isEmailAction]);
 
   const handleDismiss = () => {
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-    sessionStorage.setItem("soc_push_onboarding_dismissed", "true");
     setIsVisible(false);
+    try {
+      sessionStorage.setItem("soc_push_onboarding_dismissed", "true");
+    } catch {
+      // Storage is optional.
+    }
   };
 
   const handleEnable = async () => {
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-    const success = await subscribe();
-    if (success) {
-      setIsVisible(false);
-    }
+    if (await subscribe()) setIsVisible(false);
   };
 
-  if (!isVisible || isChatOpen) {
-    return null;
-  }
+  if (!isVisible) return null;
 
   return (
     <div className="fixed bottom-24 left-4 right-4 sm:left-auto sm:right-6 sm:bottom-6 sm:w-96 z-50 animate-in fade-in slide-in-from-bottom-5 duration-300">
