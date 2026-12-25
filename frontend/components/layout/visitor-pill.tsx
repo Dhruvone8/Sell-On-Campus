@@ -91,6 +91,13 @@ function parseRetryAfterMs(headerValue: string | null): number | undefined {
   return undefined;
 }
 
+function formatVisitorCount(count: number): string {
+  if (count >= 1000) {
+    return `${(Math.floor(count / 100) / 10).toFixed(1).replace(/\.0$/, "")}k`;
+  }
+  return count.toLocaleString();
+}
+
 export function VisitorPill() {
   const [visitorCount, setVisitorCount] = React.useState<number | null>(null);
 
@@ -212,7 +219,7 @@ export function VisitorPill() {
       {visitorCount !== null ? (
         <div className="flex items-center gap-1 leading-none text-xs sm:text-sm">
           <span className="font-bold text-charcoal-900 font-jakarta tracking-tight">
-            {visitorCount.toLocaleString()}
+            {formatVisitorCount(visitorCount)}
           </span>
           <span className="hidden lg:inline text-charcoal-500 font-medium">
             visitors
