@@ -20,8 +20,9 @@ import { cn } from "@/lib/utils";
 import { useMyProfile } from "@/lib/queries/user.queries";
 import { useMyListings } from "@/lib/queries/listings.queries";
 
+import { MarketplacePagination } from "@/components/marketplace/marketplace-pagination";
+
 type ProfileTab = "LISTINGS" | "SETTINGS";
-type ListingFilter = "ALL" | "ACTIVE" | "RESERVED" | "SOLD";
 
 export default function ProfilePage() {
   const router = useRouter();
@@ -34,40 +35,28 @@ export default function ProfilePage() {
     error: userError,
   } = useMyProfile(shouldFetch);
   const {
-    data: listings = [],
+    listings,
+    counts,
+    filter: listingFilter,
+    changeFilter: setListingFilter,
+    paginationProps,
+    isPlaceholderData,
     isPending: isListingsPending,
     isError: isListingsError,
     error: listingsError,
     refetch: refetchListings,
-  } = useMyListings(50, shouldFetch);
+  } = useMyListings(shouldFetch);
 
   const isLoadingData = isAuthenticated && isUserPending && !user;
   const error = userError ? userError.message : null;
 
   const [activeTab, setActiveTab] = React.useState<ProfileTab>("LISTINGS");
-  const [listingFilter, setListingFilter] = React.useState<ListingFilter>("ALL");
   const [recentlyChangedId, setRecentlyChangedId] = React.useState<string | null>(null);
 
   // Highlight stamp animation when owner changes status
   const handleStatusChange = (listingId: string) => {
     setRecentlyChangedId(listingId);
   };
-
-  // Filtered listings
-  const filteredListings = React.useMemo(() => {
-    if (listingFilter === "ALL") return listings;
-    return listings.filter((item) => item.status === listingFilter);
-  }, [listings, listingFilter]);
-
-  // Counts
-  const counts = React.useMemo(() => {
-    return {
-      ALL: listings.length,
-      ACTIVE: listings.filter((l) => l.status === "ACTIVE").length,
-      RESERVED: listings.filter((l) => l.status === "RESERVED").length,
-      SOLD: listings.filter((l) => l.status === "SOLD").length,
-    };
-  }, [listings]);
 
   // Loading state
   if (isAuthLoading || (isAuthenticated && isLoadingData)) {
@@ -226,7 +215,7 @@ export default function ProfilePage() {
               </div>
 
               {/* Items Stream */}
-              {isListingsPending ? (
+              {isListingsPending || isPlaceholderData ? (
                 <div className="bg-white rounded-3xl border border-charcoal-200/80 p-10 text-center space-y-3">
                   <Loader2 className="w-6 h-6 animate-spin text-brand-500 mx-auto" />
                   <p className="text-sm font-semibold text-charcoal-700 font-jakarta">
@@ -254,9 +243,9 @@ export default function ProfilePage() {
                     Try Again
                   </button>
                 </div>
-              ) : filteredListings.length > 0 ? (
+              ) : listings.length > 0 ? (
                 <div className="space-y-4">
-                  {filteredListings.map((listing) => (
+                  {listings.map((listing) => (
                     <MyListingCard
                       key={listing.id}
                       listing={listing}
@@ -264,6 +253,7 @@ export default function ProfilePage() {
                       onStatusChange={handleStatusChange}
                     />
                   ))}
+                  <MarketplacePagination {...paginationProps} />
                 </div>
               ) : (
                 /* Empty state */

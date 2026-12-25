@@ -1,6 +1,9 @@
 import { prisma } from "../lib/prisma.js";
 import { AppError } from "../lib/error.js";
-import { paginationSchema } from "../validators/listing.validator.js";
+
+export function countUnreadNotifications(userId: string) {
+    return prisma.notification.count({ where: { userId, isRead: false } });
+}
 
 function encodeNotificationCursor(createdAt: Date, id: string) {
     return Buffer.from(
@@ -82,7 +85,9 @@ export async function getUserNotifications(userId: string, limit: number, cursor
     const nextCursor = hasMore && nextNotification ? encodeNotificationCursor(nextNotification.createdAt, nextNotification.id) : null
 
     return {
-        notifications, pagination: {
+        notifications,
+        totalUnread: await countUnreadNotifications(userId),
+        pagination: {
             nextCursor, hasMore,
         },
     };

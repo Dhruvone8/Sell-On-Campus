@@ -53,8 +53,7 @@ interface InboxActions {
   // Conversations list
   setConversations: (conversations: ConversationItemData[]) => void;
   setIsLoadingConversations: (value: boolean) => void;
-  /** Update a single conversation's unread count in-place */
-  updateConversationUnread: (conversationId: string, unreadCount: number) => void;
+  confirmRead: (conversationId: string, throughSequence: number) => void;
   /** Prepend a brand-new conversation to the top of the list */
   prependConversation: (conversation: ConversationItemData) => void;
   /** Replace/upsert a conversation by id (e.g. after a new message arrives) */
@@ -123,6 +122,61 @@ function isStaleMessageVersion(
   );
 }
 
+function mergeConversation(current: ConversationItemData, incoming: ConversationItemData) {
+  const local = current.lastMessage;
+  const remote = incoming.lastMessage;
+  const olderSequence = (remote?.sequence ?? 0) < (local?.sequence ?? 0);
+  const olderEdit = local && remote && local.id === remote.id && isStaleMessageVersion(remote, local);
+  const localListing = Date.parse(current.listing.updatedAt ?? "");
+  const remoteListing = Date.parse(incoming.listing.updatedAt ?? "");
+  return {
+    ...incoming,
+    listing: localListing > remoteListing ? current.listing : incoming.listing,
+    lastMessage: olderSequence || olderEdit ? local : remote,
+    unreadCount: olderSequence ? current.unreadCount : incoming.unreadCount,
+  };
+}
+
+export function mergeConversationPage(
+  current: ConversationItemData[],
+  incoming: ConversationItemData[],
+  before: ConversationItemData[],
+  mode: "initial" | "refresh" | "older"
+) {
+  const byId = new Map(current.map(chat => [chat.id, chat]));
+  const previous = new Map(before.map(chat => [chat.id, chat]));
+  const page = new Map<string, ConversationItemData>();
+  for (const chat of incoming) {
+    const local = byId.get(chat.id);
+    const merged = local ? mergeConversation(local, chat) : chat;
+    // A read confirmed during the request takes precedence over the old snapshot.
+    if (local && previous.get(chat.id)?.unreadCount !== local.unreadCount &&
+        local.lastMessage?.sequence === chat.lastMessage?.sequence) {
+      merged.unreadCount = local.unreadCount;
+    }
+    page.set(chat.id, merged);
+  }
+  if (mode === "older") {
+    for (const [id, chat] of page) byId.set(id, chat);
+    return [...byId.values()];
+  }
+  // Keep chats bumped by a live message ahead of a slower first-page response.
+  const live: ConversationItemData[] = [];
+  const remaining: ConversationItemData[] = [];
+  for (const chat of current) {
+    const old = previous.get(chat.id);
+    const refreshed = page.get(chat.id);
+    if ((chat.lastMessage?.sequence ?? 0) > (old?.lastMessage?.sequence ?? 0) &&
+        (!refreshed || refreshed.lastMessage === chat.lastMessage)) {
+      live.push(refreshed ?? chat);
+      page.delete(chat.id);
+    } else if (!refreshed && mode === "refresh") {
+      remaining.push(chat);
+    }
+  }
+  return [...live, ...page.values(), ...remaining];
+}
+
 function reconcilePendingMessages(
   messages: MessageData[],
   pendingMessageUpdates: Record<string, MessageData>
@@ -181,15 +235,19 @@ export const useInboxStore = create<InboxState & InboxActions>()(
       setIsLoadingConversations: (isLoadingConversations) =>
         set({ isLoadingConversations }, false, "inbox/setIsLoadingConversations"),
 
-      updateConversationUnread: (conversationId, unreadCount) =>
+      confirmRead: (conversationId, throughSequence) =>
         set(
-          (s) => ({
-            conversations: s.conversations.map((c) =>
-              c.id === conversationId ? { ...c, unreadCount } : c
-            ),
-          }),
+          (s) => {
+            const chat = s.conversations.find(c => c.id === conversationId);
+            // A slower acknowledgement must never clear a newer unread message.
+            if (!chat?.unreadCount || (chat.lastMessage?.sequence ?? 0) > throughSequence) return s;
+            return {
+              unreadMessagesCount: Math.max(0, s.unreadMessagesCount - chat.unreadCount),
+              conversations: s.conversations.map(c => c.id === conversationId ? { ...c, unreadCount: 0 } : c),
+            };
+          },
           false,
-          "inbox/updateConversationUnread"
+          "inbox/confirmRead"
         ),
 
       prependConversation: (conversation) =>
@@ -202,15 +260,10 @@ export const useInboxStore = create<InboxState & InboxActions>()(
       upsertConversation: (conversation) =>
         set(
           (s) => {
-            const exists = s.conversations.some((c) => c.id === conversation.id);
-            if (exists) {
-              return {
-                conversations: s.conversations.map((c) =>
-                  c.id === conversation.id ? conversation : c
-                ),
-              };
-            }
-            return { conversations: [conversation, ...s.conversations] };
+            const current = s.conversations.find(c => c.id === conversation.id);
+            const merged = current ? mergeConversation(current, conversation) : conversation;
+            if (current && merged.lastMessage === current.lastMessage) return s;
+            return { conversations: [merged, ...s.conversations.filter(c => c.id !== conversation.id)] };
           },
           false,
           "inbox/upsertConversation"
@@ -284,6 +337,9 @@ export const useInboxStore = create<InboxState & InboxActions>()(
               ? s
               : {
                   selectedConversationId,
+                  messages: [],
+                  initialUserLastReadSequence: undefined,
+                  peerLastReadSequence: 0,
                   messagesNextCursor: null,
                   hasMoreMessages: false,
                   editingMessage: null,

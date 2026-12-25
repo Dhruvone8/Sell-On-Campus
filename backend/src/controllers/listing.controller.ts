@@ -104,8 +104,8 @@ export async function getMyListings(req: Request, res: Response) {
         return res.status(401).json({ message: "Authentication Required" });
     }
 
-    const { page, limit } = res.locals.validatedQuery;
-    const result = await getMyListingsService(userId, page, limit);
+    const { page, limit, status, search } = res.locals.validatedQuery;
+    const result = await getMyListingsService(userId, page, limit, status, search);
     return res.status(200).json(result);
 }
 

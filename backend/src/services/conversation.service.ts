@@ -267,33 +267,28 @@ export async function createMessage(
             },
         });
 
-        // Schedule a 2-hour fallback email if the recipient has no Web Push subscription and isn't in 24h cooldown
-        const dedupeKey = getUnreadReminderDedupeKey(conversation.id, recipientId);
-        const cooldownCutoff = new Date(Date.now() - UNREAD_REMINDER_COOLDOWN_MS);
+            // Check push subscriptions in the worker, after delivery can remove expired endpoints.
+            const dedupeKey = getUnreadReminderDedupeKey(conversation.id, recipientId);
+            const cooldownCutoff = new Date(Date.now() - UNREAD_REMINDER_COOLDOWN_MS);
 
-        const recipientParticipant = await tx.conversationParticipant.findUnique({
-            where: {
-                conversationId_userId: {
-                    conversationId: conversation.id,
-                    userId: recipientId,
+            const recipientParticipant = await tx.conversationParticipant.findUnique({
+                where: {
+                    conversationId_userId: {
+                        conversationId: conversation.id,
+                        userId: recipientId,
+                    },
                 },
-            },
-            select: {
-                lastUnreadEmailSentAt: true,
-            },
-        });
-
-        const isInCooldown = Boolean(
-            recipientParticipant?.lastUnreadEmailSentAt &&
-                recipientParticipant.lastUnreadEmailSentAt > cooldownCutoff
-        );
-
-        if (!isInCooldown) {
-            const pushCount = await tx.pushSubscription.count({
-                where: { userId: recipientId },
+                select: {
+                    lastUnreadEmailSentAt: true,
+                },
             });
 
-            if (pushCount === 0) {
+            const isInCooldown = Boolean(
+                recipientParticipant?.lastUnreadEmailSentAt &&
+                    recipientParticipant.lastUnreadEmailSentAt > cooldownCutoff
+            );
+
+            if (!isInCooldown) {
                 const existingReminder = await tx.emailOutbox.findFirst({
                     where: {
                         type: "UNREAD_MESSAGE_REMINDER",
@@ -319,9 +314,8 @@ export async function createMessage(
                     });
                 }
             }
-        }
 
-        return { message, notification };
+            return { message, notification };
         });
     } catch (err) {
         if (uploadedImage) {
@@ -426,6 +420,24 @@ export async function getConversationMessages(conversationId: string, userId: st
     };
 }
 
+export async function getUnreadMessageCounts(userId: string) {
+    // Count incoming messages after each read position, independent of inbox pagination.
+    const rows = await prisma.$queryRaw<{ conversationId: string; unread: number }[]>`
+        SELECT c.id AS "conversationId", COUNT(*)::int AS unread
+        FROM "Conversation" c
+        JOIN "ConversationParticipant" p ON p."conversationId" = c.id AND p."userId" = ${userId}
+        JOIN "Message" m ON m."conversationId" = c.id AND m.sequence > p."lastReadSequence"
+        WHERE (c."buyerId" = ${userId} OR c."sellerId" = ${userId})
+          AND c."messageSequence" > p."lastReadSequence"
+          AND m."senderId" <> ${userId}
+        GROUP BY c.id
+    `;
+    return {
+        totalUnread: rows.reduce((sum, row) => sum + row.unread, 0),
+        byConversation: new Map(rows.map(row => [row.conversationId, row.unread])),
+    };
+}
+
 export async function getUserConversations(userId: string, limit: number, cursor?: string) {
 
     const decodedCursor = cursor ? decodeConversationCursor(cursor) : undefined;
@@ -434,6 +446,15 @@ export async function getUserConversations(userId: string, limit: number, cursor
         where: {
             OR: [{ buyerId: userId }, { sellerId: userId }],
             messages: { some: {} },
+            // Keep the original boundary even if the last chat receives a message or is deleted.
+            ...(decodedCursor && {
+                AND: {
+                    OR: [
+                        { updatedAt: { lt: decodedCursor.updatedAt } },
+                        { updatedAt: decodedCursor.updatedAt, id: { lt: decodedCursor.id } },
+                    ],
+                },
+            }),
         },
 
         orderBy: [
@@ -441,24 +462,11 @@ export async function getUserConversations(userId: string, limit: number, cursor
             { id: "desc" }
         ],
 
-        ...(decodedCursor
-            ? {
-                cursor: {
-                    updatedAt_id: {
-                        updatedAt: decodedCursor.updatedAt,
-                        id: decodedCursor.id,
-                    },
-                },
-                skip: 1,
-            }
-            : {}),
-
         take: limit + 1,
 
         select: {
             id: true,
             updatedAt: true,
-            messageSequence: true,
 
             listing: {
                 select: {
@@ -485,16 +493,6 @@ export async function getUserConversations(userId: string, limit: number, cursor
                     name: true,
                     profileImageUrl: true
                 },
-            },
-
-            participants: {
-                where: {
-                    userId,
-                },
-
-                select: {
-                    lastReadSequence: true,
-                }
             },
 
             messages: {
@@ -530,45 +528,7 @@ export async function getUserConversations(userId: string, limit: number, cursor
         nextConversation.id,
     ) : null;
 
-    const unreadFilters: Prisma.MessageWhereInput[] = [];
-
-    for (const conversation of conversations) {
-        const participant = conversation.participants[0];
-
-        if (!participant) {
-            continue;
-        }
-
-        if (conversation.messageSequence > participant.lastReadSequence) {
-            unreadFilters.push({
-                conversationId: conversation.id,
-                sequence: {
-                    gt: participant.lastReadSequence,
-                },
-                senderId: {
-                    not: userId,
-                },
-            });
-        }
-    }
-
-    const unreadCountMap = new Map<string, number>();
-
-    if (unreadFilters.length > 0) {
-        const unreadCounts = await prisma.message.groupBy({
-            by: ["conversationId"],
-            where: {
-                OR: unreadFilters,
-            },
-            _count: {
-                _all: true,
-            },
-        });
-
-        for (const item of unreadCounts) {
-            unreadCountMap.set(item.conversationId, item._count._all);
-        }
-    }
+    const { totalUnread, byConversation } = await getUnreadMessageCounts(userId);
 
     const result = conversations.map((conversation) => {
         const otherUser = conversation.buyer.id === userId ? conversation.seller : conversation.buyer;
@@ -579,7 +539,7 @@ export async function getUserConversations(userId: string, limit: number, cursor
             listing: conversation.listing,
             otherUser,
             lastMessage: conversation.messages[0] ?? null,
-            unreadCount: unreadCountMap.get(conversation.id) ?? 0,
+            unreadCount: byConversation.get(conversation.id) ?? 0,
             buyerId: conversation.buyer.id,
             sellerId: conversation.seller.id,
             isBuyer,
@@ -588,6 +548,7 @@ export async function getUserConversations(userId: string, limit: number, cursor
 
     return {
         conversations: result,
+        totalUnread,
         pagination: {
             nextCursor,
             hasMore

@@ -246,10 +246,10 @@ Welcome email delivery employs a **Transactional Outbox Pattern** combined with 
 
 ### Workflow
 
-1. **Student Registration Submission**: The user submits registration details (`name`, `email`, `password`) to `POST /api/v1/auth/register`.
+1. **Student registration** uses a single-use `registrationToken` returned by `POST /api/auth/register/verify-otp`. The client keeps it in memory and submits it with `name`, `email` and `password` to `POST /api/auth/register` within 10 minutes. Requesting a new code replaces the verification record and invalidates the previous token.
 2. **Atomic Database Transaction**: Inside a single Prisma transaction (`prisma.$transaction`), the backend atomically:
-   - Creates the `User` record (with `emailVerifiedAt`).
    - Deletes the verified OTP record from `Verification` so it cannot be reused.
+   - Creates the `User` record (with `emailVerifiedAt`).
    - Inserts an `EmailOutbox` record with `type: "WELCOME_EMAIL"`, `status: "PENDING"`, and payload containing recipient data.
 3. **Immediate HTTP Response**: The user receives an immediate `201 Created` response along with authentication cookies without waiting for email delivery.
 4. **Outbox Polling & Dispatch**: The background outbox dispatcher (`email-outbox.dispatcher.ts`) running inside the API server polls PostgreSQL on a 5-second interval for records with `status: "PENDING"`.

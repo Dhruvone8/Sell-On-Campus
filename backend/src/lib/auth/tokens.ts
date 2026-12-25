@@ -60,6 +60,26 @@ export async function verifyRefreshToken(
   return { userId: payload.sub, tokenVersion: payload.tv };
 }
 
+export async function createRegistrationToken(verificationId: string, email: string) {
+  return new SignJWT({ type: "registration", email })
+    .setProtectedHeader({ alg: "HS256", typ: "JWT" })
+    .setSubject(verificationId)
+    .setIssuedAt()
+    .setExpirationTime("10m")
+    .sign(resetSecret);
+}
+
+export async function verifyRegistrationToken(token: string, email: string) {
+  const { payload } = await jwtVerify(token, resetSecret, {
+    algorithms: ["HS256"],
+    requiredClaims: ["exp", "sub"],
+  });
+  if (payload.type !== "registration" || payload.email !== email || typeof payload.sub !== "string") {
+    throw new Error("Invalid registration token");
+  }
+  return payload.sub;
+}
+
 export async function createPasswordResetToken(
   userId: string,
   tokenVersion: number

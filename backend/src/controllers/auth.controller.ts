@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Request, Response } from "express";
 import { prisma } from "../lib/prisma.js";
+import { Prisma } from "../generated/prisma/client.js";
 import { cleanupOtp, requestOtp, verifyOtpCode } from "../services/auth/otp.service.js";
 import { sendPasswordResetOtpEmail, sendRegistrationOtpEmail } from "../services/email/email.service.js";
 import argon2 from "argon2";
@@ -9,10 +10,12 @@ import {
     createAccessToken,
     createPasswordResetToken,
     createRefreshToken,
+    createRegistrationToken,
     hashToken,
     verifyAccessToken,
     verifyPasswordResetToken,
     verifyRefreshToken,
+    verifyRegistrationToken,
 } from "../lib/auth/tokens.js";
 import { setAuthCookies, clearAuthCookies } from "../lib/auth/cookies.js";
 import { normalizeEmail, isCollegeEmail } from "../lib/validation/email.js";
@@ -96,13 +99,14 @@ export async function verifyRegistrationOtp(req: Request, res: Response) {
             return res.status(400).json({ message: `A valid ${OTP_LENGTH}-digit OTP code is required` });
         }
 
-        const isVerified = await verifyOtpCode(normalizedEmail, otp, "REGISTRATION");
+        const verificationId = await verifyOtpCode(normalizedEmail, otp, "REGISTRATION");
 
-        if (!isVerified) {
+        if (!verificationId) {
             return res.status(400).json({ message: "Invalid or expired OTP" });
         }
 
-        return res.status(200).json({ message: "Email verified successfully" });
+        const registrationToken = await createRegistrationToken(verificationId, normalizedEmail);
+        return res.status(200).json({ message: "Email verified successfully", registrationToken });
 
     } catch (error) {
         console.error("Error verifying registration OTP:", error);
@@ -111,8 +115,12 @@ export async function verifyRegistrationOtp(req: Request, res: Response) {
 }
 
 export async function register(req: Request, res: Response) {
+    const invalidProof = () => res.status(400).json({
+        code: "INVALID_REGISTRATION_TOKEN",
+        message: "Please verify your email again to finish registration.",
+    });
     try {
-        const { name, email, password } = req.body;
+        const { name, email, password, registrationToken } = req.body;
 
         if (typeof name !== "string" || !name.trim()) {
             return res.status(400).json({ message: "Name is required" });
@@ -132,6 +140,13 @@ export async function register(req: Request, res: Response) {
             return res.status(400).json({ message: "Password must be at least 6 characters long" });
         }
 
+        let verificationId: string;
+        try {
+            verificationId = await verifyRegistrationToken(registrationToken, normalizedEmail);
+        } catch {
+            return invalidProof();
+        }
+
         const existingUser = await prisma.user.findUnique({
             where: {
                 email: normalizedEmail,
@@ -142,38 +157,25 @@ export async function register(req: Request, res: Response) {
             return res.status(400).json({ message: "User already exists" });
         }
 
-        const verification = await prisma.verification.findFirst({
-            where: {
-                email: normalizedEmail,
-                purpose: "REGISTRATION",
-                verifiedAt: {
-                    not: null,
-                },
-            },
-            orderBy: {
-                createdAt: "desc",
-            },
-        });
-
-        if (!verification) {
-            return res.status(400).json({ message: "Email not verified" });
-        }
-
         const hashedPassword = await argon2.hash(password);
 
         const user = await prisma.$transaction(async (tx) => {
+            // Consume the exact verified OTP once. A failed signup rolls this deletion back.
+            const verification = await tx.verification.delete({
+                where: {
+                    id: verificationId,
+                    email: normalizedEmail,
+                    purpose: "REGISTRATION",
+                    verifiedAt: { not: null },
+                },
+                select: { verifiedAt: true },
+            });
             const newUser = await tx.user.create({
                 data: {
                     name: name.trim(),
                     email: normalizedEmail,
                     passwordHash: hashedPassword,
                     emailVerifiedAt: verification.verifiedAt!,
-                },
-            });
-
-            await tx.verification.delete({
-                where: {
-                    id: verification.id,
                 },
             });
 
@@ -201,6 +203,9 @@ export async function register(req: Request, res: Response) {
         return res.status(201).json({ message: "Registration successful" });
 
     } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
+            return invalidProof();
+        }
         console.error("Registration error:", error);
         return res.status(500).json({ message: "Internal server error" });
     }

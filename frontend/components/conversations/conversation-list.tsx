@@ -12,6 +12,9 @@ export interface ConversationListProps {
   typingConversations?: Record<string, boolean>;
   onSelect: (id: string) => void;
   isLoading: boolean;
+  onLoadMore?: () => void;
+  isLoadingMore: boolean;
+  loadMoreFailed: boolean;
   className?: string;
 }
 
@@ -21,6 +24,9 @@ export function ConversationList({
   typingConversations,
   onSelect,
   isLoading,
+  onLoadMore,
+  isLoadingMore,
+  loadMoreFailed,
   className,
 }: ConversationListProps) {
   const [searchQuery, setSearchQuery] = React.useState("");
@@ -55,7 +61,7 @@ export function ConversationList({
             </h2>
           </div>
           <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-charcoal-100 text-charcoal-700 font-mono">
-            {conversations.length}
+            {conversations.length}{onLoadMore && "+"}
           </span>
         </div>
 
@@ -66,7 +72,7 @@ export function ConversationList({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by student or item..."
+            placeholder={onLoadMore ? "Search loaded conversations..." : "Search by student or item..."}
             className="w-full pl-9 pr-3 py-2 rounded-xl bg-charcoal-50 border border-charcoal-200/80 focus:bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 text-xs font-medium text-charcoal-900 outline-none transition-all placeholder:text-charcoal-400"
           />
         </div>
@@ -113,9 +119,24 @@ export function ConversationList({
             </p>
             <p className="text-[11px] text-charcoal-500 leading-relaxed max-w-[220px] mx-auto">
               {searchQuery
-                ? `No conversations match "${searchQuery}".`
+                ? onLoadMore ? "Load older conversations to search further." : `No conversations match "${searchQuery}".`
                 : "When you inquire about items or sellers message you, active chats appear here."}
             </p>
+          </div>
+        )}
+        {!isLoading && onLoadMore && (
+          <div className="py-2 text-center">
+            {loadMoreFailed && (
+              <p role="alert" className="mb-2 text-xs text-red-600">Couldn’t load older conversations.</p>
+            )}
+            <button
+              type="button"
+              onClick={onLoadMore}
+              disabled={isLoadingMore}
+              className="w-full rounded-xl bg-brand-50 px-4 py-3 text-sm font-semibold text-brand-700 hover:bg-brand-100 disabled:opacity-60 cursor-pointer"
+            >
+              {isLoadingMore ? "Loading…" : loadMoreFailed ? "Try again" : "Load older conversations"}
+            </button>
           </div>
         )}
       </div>

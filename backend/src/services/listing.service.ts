@@ -1,8 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { prisma } from "../lib/prisma.js"
 import { Prisma } from "../generated/prisma/client.js";
 import { AppError } from "../lib/error.js";
 import { uploadImage, deleteImage } from "./cloudinary.service.js"
-import { getCache, setCache, deleteCache } from "../lib/cache/cache.js"
+import { getCache, setCache, readListingFeed, fillListingFeed, invalidateListingFeeds } from "../lib/cache/cache.js"
 import { sendToUser } from "../websocket/websocket.manager.js";
 
 type ListingWithRelations = Prisma.ListingGetPayload<{
@@ -107,88 +108,52 @@ export async function createListing(data: CreateListingData) {
         throw new AppError("Category not found", 404);
     }
 
-    const listing = await prisma.listing.create({
-        data: {
-            sellerId: data.sellerId,
-            title: data.title,
-            description: data.description,
-            price: data.price,
-            categoryId: data.categoryId,
-            condition: data.condition,
-            ...(data.brand !== undefined && { brand: data.brand }),
-            ...(data.color !== undefined && { color: data.color }),
-            ...(data.model !== undefined && { model: data.model })
-        }
-    });
-
-    const uploadedImages: {
-        secure_url: string;
-        public_id: string;
-    }[] = [];
+    const listingId = randomUUID();
+    const images: { imageUrl: string; publicId: string }[] = [];
+    let listing;
 
     try {
-        // Phase 1: Upload ALL images to Cloudinary
-        if (data.files && data.files.length > 0) {
-            for (const file of data.files) {
-                const result = await uploadImage(
-                    file.buffer,
-                    `sell-on-campus/listings/${listing.id}`
-                );
-
-                uploadedImages.push(result);
-            }
+        for (const file of data.files ?? []) {
+            const image = await uploadImage(file.buffer, `sell-on-campus/listings/${listingId}`);
+            images.push({ imageUrl: image.secure_url, publicId: image.public_id });
         }
 
-        // Phase 2: ALL uploads succeeded.
-        // create ListingImage records.
-        const imageRecords = await Promise.all(
-            uploadedImages.map((image) =>
-                prisma.listingImage.create({
-                    data: {
-                        imageUrl: image.secure_url,
-                        publicId: image.public_id,
-                        listingId: listing.id
-                    }
-                })
-            )
-        );
-
-        await deleteCache("listings:feed:p1:l10:newest");
-
-        return {
-            ...listing,
-            images: imageRecords
-        };
+        // Publish in one nested write, preserving the seller's cover photo and image order.
+        const baseTime = Date.now();
+        listing = await prisma.listing.create({
+            data: {
+                id: listingId,
+                sellerId: data.sellerId,
+                title: data.title,
+                description: data.description,
+                price: data.price,
+                categoryId: data.categoryId,
+                condition: data.condition,
+                ...(data.brand !== undefined && { brand: data.brand }),
+                ...(data.color !== undefined && { color: data.color }),
+                ...(data.model !== undefined && { model: data.model }),
+                images: {
+                    create: images.map((image, index) => ({
+                        ...image,
+                        createdAt: new Date(baseTime + index),
+                    })),
+                },
+            },
+            include: { images: { orderBy: { createdAt: "asc" } } },
+        });
     } catch (error) {
-        // Remove any Cloudinary images that were successfully uploaded.
-        for (const image of uploadedImages) {
+        for (const image of images) {
             try {
-                await deleteImage(image.public_id);
+                await deleteImage(image.publicId);
             } catch (cleanupError) {
-                console.error(
-                    "Failed to cleanup Cloudinary image:",
-                    image.public_id,
-                    cleanupError
-                );
+                console.error("Failed to clean up Cloudinary image:", image.publicId, cleanupError);
             }
         }
-
-        // Remove the listing.
-        // ListingImage rows, if any, are removed through onDelete: Cascade.
-        try {
-            await prisma.listing.delete({
-                where: { id: listing.id }
-            });
-        } catch (cleanupError) {
-            console.error(
-                "Failed to cleanup listing:",
-                listing.id,
-                cleanupError
-            );
-        }
-
         throw error;
     }
+
+    await invalidateListingFeeds();
+    return listing;
 }
 
 export async function getListingById(
@@ -497,8 +462,7 @@ export async function updateListing(
         }
     }
 
-    await deleteCache(`listing:${listingId}`);
-    await deleteCache("listings:feed:p1:l10:newest");
+    await invalidateListingFeeds();
 
     return {
         ...updatedListing,
@@ -543,8 +507,7 @@ export async function updateListingStatus(listingId: string, userId: string, new
         });
     });
 
-    await deleteCache(`listing:${listingId}`);
-    await deleteCache("listings:feed:p1:l10:newest");
+    await invalidateListingFeeds();
 
     try {
         const conversations = await prisma.conversation.findMany({
@@ -572,60 +535,52 @@ export async function updateListingStatus(listingId: string, userId: string, new
     return updatedListing;
 }
 
-export async function getMyListings(userId: string, page: number, limit: number) {
-    const skip = (page - 1) * limit;
-
-    const [listings, total] = await Promise.all([
-        prisma.listing.findMany({
-            where: {
-                sellerId: userId
-            },
-            orderBy: {
-                createdAt: "desc"
-            },
-            skip,
-            take: limit,
-            include: {
-                category: true,
-                images: {
-                    orderBy: {
-                        createdAt: "asc"
-                    }
-                },
-                seller: {
-                    select: {
-                        id: true,
-                        name: true,
-                        department: true,
-                        year: true,
-                        profileImageUrl: true,
-                        createdAt: true
-                    }
-                }
-            }
-        }),
-
-        prisma.listing.count({
-            where: {
-                sellerId: userId
-            }
-        })
-    ]);
-
-    const totalPages = Math.ceil(total / limit);
-
-    const listingsWithImages = listings.map((listing) => ({
-        ...listing,
-        images: listing.images.map((image) => ({
-            id: image.id,
-            imageUrl: image.imageUrl
-        }))
-    }));
-
-    return {
-        listings: listingsWithImages, pagination: { page, limit, total, totalPages }
+export async function getMyListings(
+    userId: string,
+    requestedPage: number,
+    limit: number,
+    status?: "ACTIVE" | "RESERVED" | "SOLD",
+    search?: string
+) {
+    const where: Prisma.ListingWhereInput = { sellerId: userId };
+    if (status) where.status = status;
+    if (search) {
+        const match = { contains: search.replace(/[\\%_]/g, "\\$&"), mode: "insensitive" as const };
+        where.OR = [{ title: match }, { description: match }, { category: { name: match } }];
     }
+
+    // Profile and tab totals cover the seller's entire inventory, even during search.
+    const [groups, searchTotal] = await Promise.all([
+        prisma.listing.groupBy({
+            by: ["status"],
+            where: { sellerId: userId },
+            _count: { _all: true },
+        }),
+        search ? prisma.listing.count({ where }) : undefined,
+    ]);
+    const counts = { ALL: 0, ACTIVE: 0, RESERVED: 0, SOLD: 0 };
+    for (const group of groups) {
+        counts.ALL += group._count._all;
+        if (group.status !== "REMOVED_BY_ADMIN") counts[group.status] = group._count._all;
+    }
+
+    const total = searchTotal ?? counts[status ?? "ALL"];
+    const totalPages = Math.ceil(total / limit);
+    const page = Math.min(requestedPage, Math.max(1, totalPages));
+    const listings = await prisma.listing.findMany({
+        where,
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        skip: (page - 1) * limit,
+        take: limit,
+        include: {
+            ...listingDetailArgs.include,
+            images: { orderBy: { createdAt: "asc" }, select: { id: true, imageUrl: true } },
+        },
+    });
+
+    return { listings, counts, pagination: { page, limit, total, totalPages } };
 }
+
 
 export async function getListings(
     page: number,
@@ -642,7 +597,6 @@ export async function getListings(
 ) {
     const isDefaultFeed =
         page === 1 &&
-        limit === 10 &&
         sort === "newest" &&
         !filters.categoryId &&
         !filters.category &&
@@ -651,15 +605,8 @@ export async function getListings(
         filters.maxPrice === undefined &&
         !filters.search;
 
-    const cacheKey = "listings:feed:p1:l10:newest";
-
-    if (isDefaultFeed) {
-        const cachedListings = await getCache<ListingsResponse>(cacheKey);
-
-        if (cachedListings) {
-            return cachedListings;
-        }
-    }
+    const feed = isDefaultFeed ? await readListingFeed<ListingsResponse>(limit) : undefined;
+    if (feed?.value) return feed.value;
     const skip = (page - 1) * limit;
 
     const where: Prisma.ListingWhereInput = {
@@ -691,20 +638,17 @@ export async function getListings(
         }),
     };
 
-    const orderBy = {
-        newest: { createdAt: "desc" as const },
-
-        oldest: { createdAt: "asc" as const },
-
-        price_asc: { price: "asc" as const },
-
-        price_desc: { price: "desc" as const }
-    }[sort];
+    const primarySort = {
+        newest: { createdAt: "desc" },
+        oldest: { createdAt: "asc" },
+        price_asc: { price: "asc" },
+        price_desc: { price: "desc" },
+    } as const;
 
     const [listings, total] = await Promise.all([
         prisma.listing.findMany({
             where,
-            orderBy,
+            orderBy: [primarySort[sort], { id: "desc" }],
             skip,
             take: limit,
             include: {
@@ -750,9 +694,7 @@ export async function getListings(
         }
     };
 
-    if (isDefaultFeed) {
-        await setCache(cacheKey, result, 60);
-    }
+    if (feed?.fill) await fillListingFeed(feed.fill, result);
 
     return result;
 }
@@ -778,52 +720,47 @@ export async function getCategories() {
 }
 
 export async function deleteListing(listingId: string, userId: string) {
-    const listing = await prisma.listing.findUnique({
-        where: {
-            id: listingId
-        },
-        include: {
-            images: true
+    const publicIds = await prisma.$transaction(async (tx) => {
+        const [listing] = await tx.$queryRaw<{ sellerId: string }[]>`
+            SELECT "sellerId" FROM "Listing" WHERE id = ${listingId} FOR UPDATE
+        `;
+        if (!listing) {
+            throw new AppError("Listing not found", 404);
         }
+        if (listing.sellerId !== userId) {
+            throw new AppError("You are not authorized to delete this listing", 403);
+        }
+
+        // Message creation updates the conversation first. Lock it before reading photo IDs
+        // so a concurrent send cannot add a photo between this read and the cascade.
+        await tx.$executeRaw`
+            SELECT 1 FROM "Conversation" WHERE "listingId" = ${listingId} FOR UPDATE
+        `;
+        const photos = await tx.$queryRaw<{ publicId: string }[]>`
+            SELECT "publicId" FROM "ListingImage" WHERE "listingId" = ${listingId}
+            UNION ALL
+            SELECT m."imagePublicId" FROM "Message" m
+            JOIN "Conversation" c ON c.id = m."conversationId"
+            WHERE c."listingId" = ${listingId} AND m."imagePublicId" IS NOT NULL
+        `;
+
+        await tx.conversation.deleteMany({ where: { listingId } });
+        await tx.listing.delete({ where: { id: listingId } });
+        return photos.map((photo) => photo.publicId);
     });
 
-    if (!listing) {
-        throw new AppError("Listing not found", 404);
-    }
+    await invalidateListingFeeds();
 
-    if (listing.sellerId !== userId) {
-        throw new AppError("You are not authorized to delete this listing", 403);
-    }
-
-    // Delete conversations and listing within a transaction first
-    await prisma.$transaction(async (tx) => {
-        await tx.conversation.deleteMany({
-            where: {
-                listingId
+    // Only remove files after commit. Limit simultaneous requests for long chat histories.
+    const batchSize = 5;
+    for (let i = 0; i < publicIds.length; i += batchSize) {
+        await Promise.all(publicIds.slice(i, i + batchSize).map(async (publicId) => {
+            try {
+                await deleteImage(publicId);
+            } catch (cleanupError) {
+                console.error("Failed to delete Cloudinary image during listing deletion:", publicId, cleanupError);
             }
-        });
-
-        await tx.listing.delete({
-            where: {
-                id: listingId
-            }
-        });
-    });
-
-    await deleteCache(`listing:${listingId}`);
-    await deleteCache("listings:feed:p1:l10:newest");
-
-    // Best-effort Cloudinary cleanup after database commit
-    for (const image of listing.images) {
-        try {
-            await deleteImage(image.publicId);
-        } catch (cleanupError) {
-            console.error(
-                "Failed to delete Cloudinary image during listing deletion:",
-                image.publicId,
-                cleanupError
-            );
-        }
+        }));
     }
 
     return { success: true };

@@ -1,7 +1,7 @@
 import { prisma } from "../lib/prisma.js";
 import { env } from "../config/env.js";
 import { AppError } from "../lib/error.js";
-import { deleteCache } from "../lib/cache/cache.js";
+import { invalidateListingFeeds } from "../lib/cache/cache.js";
 import { disconnectUserSockets } from "../websocket/websocket.manager.js";
 import { Prisma } from "../generated/prisma/client.js";
 import type { ReportReason, ReportStatus, ReportAction } from "../generated/prisma/client.js";
@@ -295,7 +295,7 @@ export async function resolveReport(input: ResolveReportInput) {
 
     // Lock the report row and run validation + status transition + moderation actions atomically
     // so concurrent admin requests or retries cannot resolve the same report twice.
-    const resolved = await prisma.$transaction(async (tx) => {
+    const targetUser = await prisma.$transaction(async (tx) => {
         const lockedRows = await tx.$queryRaw<{ id: string; status: string }[]>`
             SELECT id, status::text AS status FROM "Report" WHERE id = ${reportId} FOR UPDATE
         `;
@@ -472,10 +472,8 @@ export async function resolveReport(input: ResolveReportInput) {
             }
         }
 
-        return { report, targetUser };
+        return targetUser;
     });
-
-    const { report, targetUser } = resolved;
 
     // Immediately disconnect open WebSockets for suspended/banned users after commit
     if ((action === "USER_SUSPENDED" || action === "USER_BANNED") && targetUser) {
@@ -483,16 +481,8 @@ export async function resolveReport(input: ResolveReportInput) {
     }
 
     // Invalidate caches after database transaction succeeds
-    if (action === "LISTING_REMOVED") {
-        if (report.listingId) {
-            await deleteCache(`listing:${report.listingId}`);
-        }
-        await deleteCache("listings:feed:p1:l10:newest");
-    } else if (action === "USER_SUSPENDED" || action === "USER_BANNED") {
-        await deleteCache("listings:feed:p1:l10:newest");
-        if (report.listingId) {
-            await deleteCache(`listing:${report.listingId}`);
-        }
+    if (action === "LISTING_REMOVED" || action === "USER_SUSPENDED" || action === "USER_BANNED") {
+        await invalidateListingFeeds();
     }
 
     return { message: "Report resolved successfully" };

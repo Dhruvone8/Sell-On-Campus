@@ -4,7 +4,7 @@ import { ListingsPageContent } from "./listings-content";
 import { MarketplaceGrid } from "@/components/marketplace/marketplace-grid";
 import { API_URL } from "@/lib/constants";
 import type { GetListingsResponse } from "@/lib/types";
-import type { ListingsFeedKeyParams } from "@/lib/query-keys";
+import { buildListingsQuery, type ListingsFeedKeyParams } from "@/lib/query-keys";
 import type { FilterValues } from "@/components/marketplace/filters";
 
 const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL?.trim() || "https://selloncampus.site").replace(/\/+$/, "");
@@ -45,21 +45,7 @@ async function getInitialListingsFeed(
   params: ListingsFeedKeyParams
 ): Promise<GetListingsResponse | undefined> {
   try {
-    const query = new URLSearchParams();
-    query.set("page", String(params.page ?? 1));
-    query.set("limit", String(params.limit ?? 12));
-    query.set("sort", params.sort || "newest");
-    if (params.search) query.set("search", params.search);
-    if (params.category) query.set("category", params.category);
-    if (params.condition) query.set("condition", params.condition);
-    if (params.minPrice && !isNaN(Number(params.minPrice))) {
-      query.set("minPrice", params.minPrice);
-    }
-    if (params.maxPrice && !isNaN(Number(params.maxPrice))) {
-      query.set("maxPrice", params.maxPrice);
-    }
-
-    const res = await fetch(`${API_URL}/api/listings?${query.toString()}`, {
+    const res = await fetch(`${API_URL}/api/listings?${buildListingsQuery(params)}`, {
       next: { revalidate: 60 },
       headers: { Accept: "application/json" },
       signal: AbortSignal.timeout(3000),
